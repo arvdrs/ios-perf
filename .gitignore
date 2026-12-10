@@ -1,0 +1,14 @@
+.venv/
+__pycache__/
+*.egg-info/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+dist/
+build/
+results/
+.DS_Store
+
+# Internal client data with live credentials in the HAR: never commit (CLAUDE.md s2 rule 7, s9).
+tests/fixtures/browserstack_sample/*
+!tests/fixtures/browserstack_sample/README.md

@@ -1,0 +1,408 @@
+# CLAUDE.md — iOS Client-Side Performance Testing Tool
+
+This file gives Claude Code (and any engineer) the full context for this project.
+Read it before making changes. Keep it updated when decisions change.
+
+---
+
+## 1. What we are building
+
+A **free, self-hosted iOS client-side performance testing tool** that replaces
+BrowserStack App Performance for our team.
+
+A tester connects a **real iPhone** by USB to a **Linux machine**, runs a business
+scenario on any iOS app installed on the phone, and the tool captures the same
+client-side metrics BrowserStack reports (CPU, memory, FPS / slow frames, disk,
+network, API calls, battery, temperature, app size, launch time, video, device logs,
+crash logs). At the end it produces a result package whose main deliverable is a
+self-contained **`report.html`**, in the same spirit and layout as the BrowserStack
+report the team uses today, plus per-step results BrowserStack does not provide.
+
+### Scope
+
+| Phase | Scope | Status |
+|---|---|---|
+| **Phase 1 (now)** | **Manual mode**: tester uses the app on the iPhone by hand and marks steps; tool measures everything and builds the report package | Building |
+| Phase 2 (later) | Automation: record a scenario once, replay it on new builds | On hold until the WDA / Apple developer account decision |
+
+Do **not** build Phase 2 features unless explicitly asked.
+
+---
+
+## 2. Hard constraints (do not violate)
+
+1. **Zero cost.** Only free / open-source software. No paid services, no paid SDKs.
+2. **Real device only.** No iOS Simulator, no emulators. Simulator numbers reflect Mac hardware and are invalid for performance.
+3. **Linux is the runtime.** Testers run the tool on Linux (Ubuntu 22.04 / 24.04). Development happens on macOS, but the **core package must not depend on any macOS-only tool** (no `xcrun`, `xctrace`, `instruments`, `devicectl`, `simctl`, AppKit, etc.).
+4. **No WDA and no Apple Developer account in Phase 1.** Nothing is installed or signed on the iPhone. Everything uses iOS built-in developer services over USB.
+5. **No code from the client's app is needed.** The tool works with any installed app, identified by bundle ID.
+6. **Mac-only features are optional plugins.** Example: an `instruments_validation` module that runs `xctrace` for accuracy cross-checks. It must live outside the core package and never be imported by it.
+7. **Never store credentials** (test accounts, tokens) in code, scripts or results. Use environment variables.
+8. **Client data stays local.** No uploads of IPAs, HARs, videos or results to third-party services.
+
+---
+
+## 3. How the tool gets its data
+
+The iPhone exposes built-in diagnostic services (the same ones Xcode Instruments uses)
+once **Developer Mode** is on and the **Developer Disk Image (DDI)** is mounted. We talk
+to them with **pymobiledevice3** (open source, works on macOS, Linux and Windows).
+
+| Metric | Source | Notes |
+|---|---|---|
+| CPU %, threads, context switches | DVT `sysmontap` (system monitor), per process | Filter by the app's PID |
+| App memory: footprint, anonymous, compressed, purgeable, resident | DVT `sysmontap`, per process | Use **physFootprint** as the headline memory metric |
+| Device memory occupied / available | DVT `sysmontap`, system attributes | |
+| Disk read / write | DVT `sysmontap`, per process byte counters | Store deltas per sample |
+| FPS, frames | DVT graphics instrument (Core Animation FPS) | Device-wide: app must be foreground |
+| Network up/down per app | DVT network monitor, per process | |
+| API calls, response times, HAR | **mitmproxy** on the host; iPhone Wi-Fi proxy + trusted CA | Needs a build without certificate pinning |
+| Battery mAh, capacity, current, voltage, temperature | Diagnostics service, battery registry | Phone must **not** be charging during a run |
+| App size | Installation proxy (static + dynamic disk usage) | |
+| Launch / kill app, cold / warm launch time | DVT process control + screen-change detection + syslog | Repeat 3 to 5 times |
+| Video | Screenshot service, frames joined with ffmpeg | Expect a few to ~10 fps; measure and record actual fps |
+| Device logs | syslog / os_trace service | Filter to the app process |
+| Crash reports | Crash report copy service | Pull new reports after the run |
+| Device info | Lockdown | Model, iOS version, chip, RAM, resolution, UDID |
+
+**iOS 17+:** developer services need the RemoteXPC tunnel. On Linux this is
+`sudo pymobiledevice3 remote tunneld` (run as a systemd service). On macOS run it in a
+separate terminal during development.
+
+**Important:** pymobiledevice3 module paths and APIs change between major versions.
+**Pin the version** in `pyproject.toml` and **verify imports against the installed
+version** (read the installed source) instead of relying on memory or old examples.
+Wrap every pymobiledevice3 call behind our own `device/` adapter layer so version
+changes are contained in one place.
+
+---
+
+## 4. Tech stack
+
+| Layer | Choice |
+|---|---|
+| Language | Python 3.11+ |
+| Packaging | `pyproject.toml`, installable with `pipx` |
+| Device access | pymobiledevice3 (pinned) |
+| Network capture | mitmproxy (run as a subprocess / addon that writes HAR) |
+| Video | ffmpeg (subprocess) |
+| Data | pandas, numpy |
+| CLI | Typer |
+| Report | Jinja2 template → single self-contained `report.html` with Chart.js inlined (no CDN at view time) |
+| Word summary | python-docx |
+| Tests | pytest; device tests marked `@pytest.mark.device` |
+| Lint / format | ruff, black; type hints everywhere; mypy on `analysis/` and `reports/` |
+| CI | GitLab CI on Linux runners: lint + unit tests (no device) |
+
+---
+
+## 5. Repository layout
+
+```
+ios-perf-tool/
+├── CLAUDE.md
+├── README.md
+├── pyproject.toml
+├── src/ios_perf/
+│   ├── cli.py                 # Typer app: doctor, run, step, stop, report, compare
+│   ├── config.py              # thresholds, sample rates, paths (YAML + env overrides)
+│   ├── device/                # adapter over pymobiledevice3 (ONLY place that imports it)
+│   │   ├── connection.py      # discover, pair check, tunnel/RSD handling
+│   │   ├── setup.py           # developer mode, DDI mount, health check
+│   │   └── info.py            # device + app info, app size
+│   ├── app/
+│   │   └── launch.py          # launch/kill, cold & warm launch timing
+│   ├── collectors/            # each runs in its own thread/task, emits Sample rows
+│   │   ├── base.py
+│   │   ├── sysmon.py          # cpu, threads, ctx switches, memory, disk, device memory
+│   │   ├── graphics.py        # fps, frames
+│   │   ├── network.py         # per-process bytes
+│   │   └── battery.py         # mAh, capacity, current, voltage, temperature
+│   ├── capture/
+│   │   ├── har_proxy.py       # mitmproxy control → network.har
+│   │   ├── video.py           # screenshots → video.mp4
+│   │   ├── syslog.py
+│   │   └── crashlogs.py
+│   ├── session/
+│   │   ├── controller.py      # run lifecycle: prepare → launch timing → record → stop
+│   │   └── steps.py           # step markers (CLI + local socket/HTTP so `step` works from another terminal)
+│   ├── analysis/
+│   │   ├── aggregate.py       # avg, p50, p90, p95, max, totals; overall + per step
+│   │   ├── frames.py          # slow / frozen frames, idle vs active seconds
+│   │   ├── memory.py          # growth detection
+│   │   ├── network.py         # HAR analysis: failures, slowest, busiest hosts, p95
+│   │   ├── thresholds.py      # audits pass/fail/not-measured
+│   │   └── compare.py         # run vs baseline
+│   ├── reports/
+│   │   ├── result_json.py     # build result.json (schema in section 7)
+│   │   ├── timeseries.py      # timeseries.csv
+│   │   ├── html.py            # report.html
+│   │   ├── docx_summary.py    # summary.docx
+│   │   └── templates/report.html.j2
+│   └── importers/
+│       └── browserstack.py    # parse a BrowserStack report package into our result model
+├── plugins/
+│   └── instruments_validation/   # macOS-only, optional, never imported by src/
+├── tests/
+│   ├── fixtures/browserstack_sample/   # the real BrowserStack package (see section 9)
+│   ├── unit/
+│   └── device/                             # needs a real iPhone; skipped in CI
+└── install/
+    ├── install_linux.sh       # apt deps (usbmuxd, ffmpeg), pipx install, udev rules
+    └── tunneld.service        # systemd unit for the iOS 17+ tunnel
+```
+
+Rule: **only `src/ios_perf/device/` and `src/ios_perf/app/` and `collectors/` import pymobiledevice3**, always through `device/` helpers where possible.
+
+---
+
+## 6. CLI (Phase 1)
+
+```bash
+ios-perf doctor                                   # device found? paired? dev mode? DDI? tunnel? battery not charging?
+ios-perf run --app <bundle_id> --name "<run name>" [--launches 5] [--journey journeys/x.yaml] [--no-har]
+ios-perf step <step_name>                          # mark the start of a step (works from another terminal)
+ios-perf stop                                      # end run, pull logs/crashes, build result package
+ios-perf report <results_dir>                      # rebuild report from saved data
+ios-perf compare <run_a_dir> <run_b_dir>           # build-to-build comparison
+ios-perf import-browserstack <zip_or_dir>          # convert a BrowserStack package to our format
+```
+
+An optional `--journey` YAML lists expected step names so the tester gets prompts and names stay
+consistent across runs:
+
+```yaml
+app: com.example.clientapp
+steps: [login, dashboard_load, portfolio_view, fund_details, transactions_scroll, logout]
+```
+
+Run lifecycle:
+1. Health check (fail fast with a clear message).
+2. Start syslog, video, HAR proxy, collectors.
+3. Launch timing: N cold launches, then N warm launches (tool kills/launches the app itself).
+4. Leave the app open → tester performs the scenario, marking steps.
+5. `stop` → stop everything, pull crash reports, compute analysis, write the result package.
+
+Results folder: `results/<app>_<name>_<YYYY-MM-DD_HHMM>/`
+
+---
+
+## 7. Data model
+
+### 7.1 Sample (one row per second in `timeseries.csv`)
+
+```
+ts_ms, elapsed_s, step,
+cpu_pct, threads, ctx_switches,
+mem_footprint_mb, mem_anon_mb, mem_compressed_mb, mem_purgeable_mb, mem_resident_mb,
+dev_mem_used_mb, dev_mem_free_mb,
+disk_read_kb, disk_write_kb,
+fps, frames, slow_frames,
+net_rx_kb, net_tx_kb,
+battery_mah, battery_pct, current_ma, voltage_mv, temp_c
+```
+Missing values are empty, never 0 (0 means measured zero).
+
+- `slow_frames`: frames slower than 16.67 ms in that second (needed for per-step slow-frame %).
+- `battery_mah`: cumulative mAh consumed since the run started (BrowserStack's series is the same).
+- `ctx_switches`: cumulative counter (last value in the second).
+- Disk and network units are decimal: 1 KB = 1000 bytes, 1 MB = 1000 KB (BrowserStack's convention,
+  so the copied thresholds keep their meaning).
+- Binning to 1 s: counters (disk, network, frames, slow_frames) are summed, levels averaged. A source
+  sampling slightly slower than 1 Hz (BrowserStack: ~1.1 s) leaves some seconds empty; that is
+  expected and shown as empty, not interpolated.
+
+### 7.2 `result.json`
+
+The model lives in `src/ios_perf/model.py` (pydantic v2). Additions to the sketch below, decided in M1:
+`Memory.memoryUsageMb` (BrowserStack's memory headline, see section 9), `Frames.fpsAll` (FPS with idle
+seconds, for comparison with BrowserStack), `Frames.frozenFramePct`, `Network` p95/failed,
+`Battery.fullChargeCapacityMah` / `designCapacityMah`, `Thermal.p90C`, `Memory.growth.windowS`,
+`threshold` keyed by our metric keys (`config.default_thresholds()`), extra `availability` flags
+(`syslog`, `crashlogs`, `pageLoad`), and `source` (provenance of imported runs; `null` for our own runs).
+`tool.backend` is `"browserstack-import"` for imported runs.
+
+Keep **BrowserStack-compatible top-level keys** so old BrowserStack reports and our runs can be
+compared with the same code (`importers/browserstack.py` maps their JSON into this shape).
+
+```json
+{
+  "schemaVersion": "1.0",
+  "tool": {"name": "ios-perf", "version": "0.1.0", "backend": "linux"},
+  "name": "Sample app build 190000",
+  "mode": "manual",
+  "startTime": "...", "endTime": "...", "durationS": 0,
+  "device": {"name": "", "model": "", "osVersion": "", "cpu": "", "ramMb": 0, "resolution": "", "udid": ""},
+  "package": {"bundleId": "", "name": "", "version": "", "build": ""},
+  "conditions": {"charging": false, "tempStartC": 0, "tempEndC": 0, "network": "", "proxy": true},
+  "report": {
+    "App size": {"installedMb": 0},
+    "App Startup Time": {"cold": {"samplesMs": [], "p50": 0, "p90": 0}, "warm": {"samplesMs": [], "p50": 0, "p90": 0}},
+    "CPU": {"avg": 0, "p90": 0, "max": 0, "normalization": "per-core|all-cores", "threads": {}, "contextSwitches": {}},
+    "Memory": {"footprintMb": {"avg": 0, "p90": 0, "max": 0}, "breakdown": {}, "growth": {"startMb": 0, "endMb": 0, "pct": 0}},
+    "Device Memory": {"usedMb": {}, "freeMb": {}, "totalMb": 0},
+    "Disk IO": {"readMbTotal": 0, "writeMbTotal": 0},
+    "Frames": {"fpsActive": {"avg": 0, "p10": 0, "p90": 0, "max": 0}, "activeSeconds": 0, "idleSeconds": 0,
+               "slowFramePct": 0, "frozenFrames": 0, "hangs": 0},
+    "Network": {"rxKbTotal": 0, "txKbTotal": 0, "requests": 0, "failed": 0, "avgResponseMs": 0, "p95ResponseMs": 0},
+    "Battery": {"consumedMah": 0, "consumedPct": 0, "appShareEstimated": true},
+    "Thermal": {"avgC": 0, "maxC": 0}
+  },
+  "steps": [
+    {"name": "login", "startS": 0, "endS": 0, "durationMs": 0,
+     "cpuP90": 0, "memPeakMb": 0, "fpsActiveAvg": 0, "slowFramePct": 0, "frozenFrames": 0,
+     "netRxKb": 0, "netTxKb": 0, "requests": 0, "loadTimeMs": 0}
+  ],
+  "threshold": {},
+  "audits": {"passed": [], "failed": [], "notMeasured": []},
+  "availability": {"startup": true, "frames": true, "network": true, "har": true, "battery": "estimated", "video": true},
+  "artifacts": {"timeseries": "timeseries.csv", "har": "network.har", "video": "video.mp4",
+                "syslog": "syslog.txt", "crashlogs": "crashlogs/", "html": "report.html", "docx": "summary.docx"}
+}
+```
+
+---
+
+## 8. Metric definitions (single source of truth — show them in the report)
+
+| Metric | Definition |
+|---|---|
+| Cold start | App fully terminated → launch command → first meaningful frame (screen stops being blank/splash-identical). Report p50/p90 over N runs. |
+| Warm start | App in background → brought to foreground → first frame. |
+| CPU % | App process CPU from sysmontap. **Label normalization explicitly** (per-core can exceed 100 %; all-cores divides by core count). BrowserStack appears to use all-cores; confirm during validation. |
+| Memory | physFootprint (MB). Also report breakdown. |
+| Active second | A second in which the screen rendered at least 1 frame per second (fps ≥ 1), or a screenshot diff. A sample with fps < 1 but a stray frame (counter covering several seconds) is idle. |
+| Idle second | No screen change. Excluded from FPS averages (BrowserStack includes them, which deflates its average). |
+| Slow frame % | Share of active-second frames rendered slower than 16.67 ms (BrowserStack definition). From per-second counts this is an approximation; document it. |
+| Frozen frame | No new frame for ≥ 700 ms while the screen should be changing. |
+| Hang | UI frozen ≥ 2 s during an active step. |
+| Memory growth | Mean footprint over the last 60 s vs the first 60 s of the scenario (exclude launch timing phase); window shrinks to a quarter of the series for short runs. |
+| Battery consumed | Δ mAh between start and end with phone unplugged; % of full capacity. App share is an estimate. |
+| Screen load time | From step marker to the screen becoming stable (no visual change for 1 s), minus the stability window. |
+
+If data for a metric is not available, put it in `audits.notMeasured` and show **"Not measured"**
+in the report. **Never show 0 or a pass for missing data** (BrowserStack does this for launch time).
+
+### Default thresholds (copied from the BrowserStack report; configurable)
+
+| Metric | Warn | Error |
+|---|---|---|
+| App launch time | > 3000 ms | > 4500 ms |
+| Installed app size | > 100 MB | > 150 MB |
+| Slow frames | > 25 % | > 37.5 % |
+| Frozen frames | > 0.1 % | > 0.15 % |
+| Avg CPU | > 20 % | > 30 % |
+| Avg memory | > 250 MB | > 375 MB |
+| Total disk reads | > 100 MB | > 150 MB |
+| Total disk writes | > 20 MB | > 30 MB |
+| Total network downloads | > 20000 KB | > 30000 KB |
+| Page / screen load time | > 2000 ms | > 3000 ms |
+
+---
+
+## 9. Test fixture: real BrowserStack report
+
+`tests/fixtures/browserstack_sample/` contains the BrowserStack package for
+a client app (build 190000), iPhone 15 Pro Max, iOS 17.3.1, 18 Nov 2026, ~13 min manual session:
+
+- `report.html` — all data is embedded as JSON in `window.__EMBED__={...};window.__VIDEO__=...`
+  Extract with a regex on `window.__EMBED__=(\{.*?\});window.__VIDEO__`.
+  Key sections: `report` (time series + metadata per metric), `aggregated`, `threshold`,
+  `device`, `package`, `audits`, `__netlogs` (279 rows).
+- `summary.docx` — narrative summary; use it as the layout reference for our `summary.docx`.
+- `network_logs.har`, `har_contents.csv` — 279 requests.
+- `video.mp4` — 5 fps.
+- `diagnostic_logs.zip` — `syslog.txt` (~14k lines), empty `crashlog.zip`.
+
+Known facts in this fixture (use as test assertions for the importer/analysis):
+- App size 219.43 MB; CPU avg 0.73 / p90 2.28 / max 7.63
+- Memory: BrowserStack's headline "Memory Used" avg 184.44 / max 286.46 MB is its `memoryMB`, which
+  equals the **anonymous** breakdown, *not* physFootprint. physFootprint is avg 173.71 / max 281.97 MB.
+  The importer keeps both (`memoryUsageMb` and `footprintMb`); our headline and the Avg memory
+  threshold use footprint.
+- FPS avg 23.74 including idle; 263 of 703 frame samples are 0 fps; active-only avg ≈ 37.9
+- Slow frames 3.22 % (= jankyFrames / frames); disk read 12.69 MB / write 13.34 MB; 279 API requests,
+  avg 2340.73 ms; 15 requests returned HTTP 500
+- App startup NOT captured (loadTime 0, type NA) → our importer must mark it "not measured"
+- Memory grew ~85 MB → ~252 MB (+196 %) on BrowserStack's headline (anonymous); on physFootprint it is
+  84.8 → 235.0 MB (+177 %), which is what our result reports
+- Not provided by BrowserStack iOS: frozen frames, hangs, page/screen load → "not measured"
+
+**The fixture files are gitignored** (only its README is committed): `network_logs.har` and the copy
+inside `diagnostic_logs.zip` contain live Authorization headers, API keys, cookies and a password.
+Copy the package in locally to run the fixture tests; they skip when it is absent. To share it via git,
+first strip credentials from both HAR copies.
+
+Client data: this fixture is internal. Do not publish it if the repo is ever open-sourced; keep it
+out of public mirrors (or replace with a synthetic fixture).
+
+---
+
+## 10. Report requirements (`report.html`)
+
+Single self-contained file (inline CSS/JS/data; video referenced as a sibling file).
+Sections, in order:
+1. Header: app, version, device, iOS, date, duration, mode, tool version
+2. Conclusion: pass / fail / not-measured counts; top issues in plain language
+3. Results against limits (threshold table with status colours)
+4. Per-step table: duration, CPU p90, memory peak, FPS (active), slow frames, network, requests, load time
+5. Charts over time with step markers, synced to the video player (click chart → seek video):
+   CPU, memory, FPS, network, temperature, battery
+6. App launch: cold/warm samples, p50/p90
+7. Network: requests, failures, slowest 10, largest 10, busiest hosts
+8. Diagnostics: app errors from syslog (deduplicated), crash reports
+9. Test conditions and metric definitions
+10. (When a baseline is given) comparison table with deltas
+
+Must open offline in any browser. Must render the BrowserStack fixture via the importer
+(this is the first acceptance test of the report).
+
+---
+
+## 11. Development workflow
+
+- Develop on macOS. **Never add macOS-only calls to `src/`.**
+- Unit tests run without a device and use fixtures. Device tests: `pytest -m device`.
+- GitLab CI (Linux runner): ruff, black --check, mypy (analysis/reports), pytest (unit only).
+- **Weekly Linux check** on a physical Linux machine with the iPhone connected: `ios-perf doctor`
+  and one full manual run. Record issues in `docs/linux_notes.md`.
+- Small PRs, one milestone task each. Update this file when a decision changes.
+- Log with `logging` (no prints); a `--verbose` flag raises the level.
+- Any long-running capture must stop cleanly on Ctrl+C and still write partial results.
+
+---
+
+## 12. Milestones (Phase 1)
+
+| # | Milestone | Needs iPhone | Acceptance |
+|---|---|---|---|
+| M1 | Repo scaffold, pyproject, CI, result model, BrowserStack importer | No | Importer parses the fixture; asserts in section 9 pass — **done 2026-12-10** |
+| M2 | Analysis engine + `report.html` + `summary.docx` | No | Report renders from the imported fixture; launch shows "Not measured"; FPS shows active vs idle |
+| M3 | `doctor`: device discovery, pairing, developer mode, DDI, tunnel, charging check | Yes | Clear pass/fail per check on macOS and Linux |
+| M4 | Collectors: sysmon, graphics, network, battery → `timeseries.csv` | Yes | 1 Hz samples for a 5-minute manual session, no gaps > 2 s |
+| M5 | Session flow: run / step / stop; per-step tagging | Yes | Steps appear in result.json and report |
+| M6 | Launch timing (cold/warm) | Yes | 5 cold + 5 warm values, p50/p90 |
+| M7 | HAR proxy, video, syslog, crash logs | Yes | All artifacts present and linked in report |
+| M8 | Linux install script + systemd tunnel + full Linux run | Yes | Fresh Ubuntu machine → `install_linux.sh` → full run works |
+| M9 | Validation: parallel run vs BrowserStack (+ optional Instruments plugin on Mac) | Yes | Comparison doc; targets: CPU/mem/FPS ±5 %, launch ±100 ms vs Instruments |
+
+---
+
+## 13. Things to avoid
+
+- Simulators, emulators, jailbreaks, third-party signing services.
+- Any paid dependency or cloud upload.
+- Importing pymobiledevice3 outside the adapter modules.
+- Reporting 0 or "pass" for metrics that were not captured.
+- Hard-coded device UDIDs, bundle IDs, paths or credentials.
+- Long blocking calls without timeouts on device services.
+- Assuming pymobiledevice3 API names from memory — check the installed version.
+
+## 14. Glossary
+
+- **DVT** — developer services channel on the iPhone used by Instruments (sysmontap, graphics, process control, network).
+- **DDI** — Developer Disk Image; mounted to unlock developer services.
+- **RSD / tunneld** — iOS 17+ remote service discovery over a tunnel; needed for DVT on new iOS.
+- **physFootprint** — the memory figure iOS uses to decide when to terminate an app.
+- **HAR** — HTTP Archive; JSON log of all requests.
+- **WDA** — WebDriverAgent; automation helper app. **Not used in Phase 1.**
