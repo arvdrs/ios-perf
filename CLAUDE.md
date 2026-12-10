@@ -221,6 +221,9 @@ seconds, for comparison with BrowserStack), `Frames.frozenFramePct`, `Network` p
 `threshold` keyed by our metric keys (`config.default_thresholds()`), extra `availability` flags
 (`syslog`, `crashlogs`, `pageLoad`), and `source` (provenance of imported runs; `null` for our own runs).
 `tool.backend` is `"browserstack-import"` for imported runs.
+M2 additions: `audits.warned` (above the warning level, below the error level; `failed` = above the
+error level; every threshold is in exactly one of passed / warned / failed / notMeasured) and
+`artifacts.videoOffsetS` (run second at which the video starts, for chart ↔ video sync; 0 by default).
 
 Keep **BrowserStack-compatible top-level keys** so old BrowserStack reports and our runs can be
 compared with the same code (`importers/browserstack.py` maps their JSON into this shape).
@@ -341,6 +344,11 @@ out of public mirrors (or replace with a synthetic fixture).
 ## 10. Report requirements (`report.html`)
 
 Single self-contained file (inline CSS/JS/data; video referenced as a sibling file).
+Chart.js **4.6.3** is vendored at `src/ios_perf/reports/vendor/` (MIT, npm integrity hash in its
+README) and inlined; never load it from a CDN. `report.html` and `summary.docx` both render from
+`reports/context.py` + `reports/narrative.py`, so their numbers and wording agree.
+URLs are shown without query strings (they can carry tokens). Memory growth ≥ 50 % is listed as a
+top issue (`narrative.MEMORY_GROWTH_ISSUE_PCT`).
 Sections, in order:
 1. Header: app, version, device, iOS, date, duration, mode, tool version
 2. Conclusion: pass / fail / not-measured counts; top issues in plain language
@@ -377,7 +385,7 @@ Must open offline in any browser. Must render the BrowserStack fixture via the i
 | # | Milestone | Needs iPhone | Acceptance |
 |---|---|---|---|
 | M1 | Repo scaffold, pyproject, CI, result model, BrowserStack importer | No | Importer parses the fixture; asserts in section 9 pass — **done 2026-12-10** |
-| M2 | Analysis engine + `report.html` + `summary.docx` | No | Report renders from the imported fixture; launch shows "Not measured"; FPS shows active vs idle |
+| M2 | Analysis engine + `report.html` + `summary.docx` | No | Report renders from the imported fixture; launch shows "Not measured"; FPS shows active vs idle — **done 2026-12-10** |
 | M3 | `doctor`: device discovery, pairing, developer mode, DDI, tunnel, charging check | Yes | Clear pass/fail per check on macOS and Linux |
 | M4 | Collectors: sysmon, graphics, network, battery → `timeseries.csv` | Yes | 1 Hz samples for a 5-minute manual session, no gaps > 2 s |
 | M5 | Session flow: run / step / stop; per-step tagging | Yes | Steps appear in result.json and report |

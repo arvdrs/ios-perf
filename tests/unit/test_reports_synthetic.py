@@ -1,0 +1,185 @@
+"""Reports and analysis on small synthetic packages (no client data)."""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC
+from pathlib import Path
+
+import pandas as pd
+
+from ios_perf.analysis.aggregate import report_from_timeseries
+from ios_perf.analysis.compare import compare
+from ios_perf.analysis.diagnostics import analyze, normalize_message
+from ios_perf.analysis.network import RequestRecord, network_detail
+from ios_perf.analysis.thresholds import audit_rows, evaluate
+from ios_perf.config import default_thresholds
+from ios_perf.model import Artifacts, Availability, Result, Step
+from ios_perf.reports.build import build_reports
+from ios_perf.reports.result_json import write_result
+from ios_perf.reports.timeseries import write_timeseries
+
+
+def _timeseries(n: int = 40) -> pd.DataFrame:
+    rows = []
+    for i in range(n):
+        active = 10 <= i < 30
+        rows.append(
+            {
+                "ts_ms": 1_700_000_000_000 + i * 1000,
+                "elapsed_s": i,
+                "cpu_pct": 10.0 + i,
+                "mem_footprint_mb": 100.0 + i,
+                "fps": 60.0 if active else 0.0,
+                "frames": 60 if active else 0,
+                "slow_frames": 6 if active else 0,
+                "net_rx_kb": 10.0,
+                "net_tx_kb": 1.0,
+                "disk_read_kb": 100.0,
+                "disk_write_kb": 50.0,
+                "temp_c": 30.0,
+                "battery_mah": i * 0.1,
+            }
+        )
+    return pd.DataFrame(rows)
+
+
+def _package(root: Path, steps: list[Step] | None = None) -> Path:
+    root.mkdir(parents=True)
+    df = _timeseries()
+    result = Result(name="synthetic run", startTime="2023-11-14T22:13:20+00:00", durationS=40)
+    result.report = report_from_timeseries(df)
+    result.report.app_size.installedMb = 50
+    result.threshold = default_thresholds()
+    result.steps = steps or []
+    result.availability = Availability(frames=True, network=True, har=True)
+    result.artifacts = Artifacts(har="network.har")
+    har = {
+        "log": {
+            "entries": [
+                {
+                    "startedDateTime": f"2023-11-14T22:13:{25 + i:02d}+00:00",
+                    "time": 100 * (i + 1),
+                    "request": {"method": "GET", "url": f"https://api.example.com/v1/x?token={i}"},
+                    "response": {"status": 500 if i == 0 else 200, "content": {"size": 1000}},
+                }
+                for i in range(5)
+            ]
+        }
+    }
+    (root / "network.har").write_text(json.dumps(har))
+    write_timeseries(df, root)
+    write_result(result, root)
+    return root
+
+
+def test_report_from_timeseries() -> None:
+    rep = report_from_timeseries(_timeseries())
+    assert rep.frames.activeSeconds == 20 and rep.frames.idleSeconds == 20
+    assert rep.frames.fpsActive.avg == 60 and rep.frames.fpsAll.avg == 30
+    assert rep.frames.slowFramePct == 10
+    assert rep.disk_io.readMbTotal == 4.0  # 40 x 100 KB, decimal units
+    assert rep.network.rxKbTotal == 400
+    assert rep.battery.consumedMah == 3.9
+    assert rep.memory.growth.pct is not None and rep.memory.growth.pct > 0
+    assert rep.frames.frozenFrames is None  # never invented
+
+
+def test_threshold_statuses() -> None:
+    r = Result(name="x", threshold=default_thresholds())
+    r.report.cpu.avg = 25  # warn 20, error 30
+    r.report.app_size.installedMb = 200  # error 150
+    r.report.disk_io.readMbTotal = 1
+    audits = evaluate(r)
+    assert "Avg CPU" in audits.warned
+    assert "Installed app size" in audits.failed
+    assert "Total disk reads" in audits.passed
+    assert "App launch time" in audits.notMeasured
+    total = len(audits.passed + audits.warned + audits.failed + audits.notMeasured)
+    assert total == len(r.threshold)
+    row = next(a for a in audit_rows(r) if a.key == "cpuAvgPct")
+    assert row.pct_of_limit == 125
+
+
+def test_steps_and_report(tmp_path: Path) -> None:
+    pkg = _package(tmp_path / "run", [Step(name="login", startS=5), Step(name="browse", startS=20)])
+    ctx = build_reports(pkg)
+    login, browse = ctx.result.steps
+    assert (login.endS, login.durationMs) == (20, 15000)
+    assert browse.endS == 40
+    assert login.requests == 5 and browse.requests == 0
+    assert login.fpsActiveAvg == 60
+    assert login.memPeakMb == 119
+    html = (pkg / "report.html").read_text()
+    assert ">login<" in html and ">browse<" in html
+    assert "token=" not in html
+    assert (pkg / "summary.docx").is_file()
+
+
+def test_minimal_package_renders(tmp_path: Path) -> None:
+    pkg = tmp_path / "bare"
+    pkg.mkdir()
+    write_result(Result(name="bare", threshold=default_thresholds()), pkg)
+    ctx = build_reports(pkg)
+    assert ctx.counts["not_measured"] == 10
+    html = (pkg / "report.html").read_text()
+    assert "Video not captured" in html
+    assert "No device log was captured." in html
+    assert "Not measured" in html
+
+
+def test_network_detail() -> None:
+    recs = [
+        RequestRecord("https://a.com/x?secret=1", "GET", 200, 4000, response_bytes=5000),
+        RequestRecord("https://a.com/y", "POST", 302, 100, response_bytes=10),
+        RequestRecord("https://b.com/z", "GET", None, None),
+    ]
+    d = network_detail(recs)
+    assert (d.ok_2xx, d.redirects_3xx, len(d.failures), d.slow_count) == (1, 1, 1, 1)
+    assert d.hosts[0].host == "a.com" and d.hosts[0].requests == 2
+    assert d.slowest[0].path == "/x"
+
+
+def test_compare_verdicts() -> None:
+    base = Result(name="base")
+    run = Result(name="run")
+    base.report.cpu.avg, run.report.cpu.avg = 10, 20
+    base.report.frames.fpsActive.avg, run.report.frames.fpsActive.avg = 50, 58
+    base.report.memory.footprintMb.avg, run.report.memory.footprintMb.avg = 100, 102
+    rows = {r.name: r for r in compare(run, base)}
+    assert rows["Avg CPU"].verdict == "worse" and rows["Avg CPU"].delta_pct == 100
+    assert rows["FPS (active)"].verdict == "better"
+    assert rows["Avg memory (footprint)"].verdict == "same"
+    assert rows["Cold start p50"].verdict == "not_comparable"
+
+
+SYSLOG = """\
+Jan  5 10:00:01 iPhone runningboardd(RunningBoard)[32] <Notice>: assertion for [app<com.example.app(ABC)>:777]
+Jan  5 10:00:02 iPhone MyApp(CFNetwork)[777] <Error>: request 0x1234 failed after 12 ms
+Jan  5 10:00:03 iPhone MyApp[777] <Error>: request 0xbeef failed after 99 ms
+  continuation of the previous message
+Jan  5 10:00:04 iPhone MyApp[777] <Notice>: hello
+Jan  5 10:00:05 iPhone SpringBoard[33] <Error>: lost com.example.app
+Jan  5 10:00:06 iPhone SpringBoard[33] <Fault>: other thing
+"""
+
+
+def test_diagnostics(tmp_path: Path) -> None:
+    log = tmp_path / "syslog.txt"
+    log.write_text(SYSLOG)
+    crashes = tmp_path / "crashlogs"
+    crashes.mkdir()
+    (crashes / "MyApp-2024.ips").write_text("x" * 10)
+    from datetime import datetime
+
+    start = datetime(2024, 1, 5, 9, 0, 0, tzinfo=UTC)  # device clock is UTC+1
+    d = analyze(log, crashes, bundle_id="com.example.app", run_start=start)
+    assert d.entries == 6
+    assert d.app_process == "MyApp"
+    assert (d.app_lines, d.app_error_lines) == (3, 2)
+    assert d.app_errors[0].count == 2  # numbers / hex normalised away
+    assert d.app_errors[0].first_s == 2.0  # time-zone hour removed
+    assert d.system_errors_about_app == 1
+    assert d.errors_by_process[0] == ("MyApp", 2)
+    assert [c.name for c in d.crash_reports] == ["MyApp-2024.ips"]
+    assert normalize_message("x 0xff 12") == "x <hex> <n>"

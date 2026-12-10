@@ -1,0 +1,62 @@
+"""Metric definitions shown in the report (single source: CLAUDE.md section 8)."""
+
+from __future__ import annotations
+
+METRIC_DEFINITIONS: tuple[tuple[str, str], ...] = (
+    (
+        "Cold start",
+        "App fully terminated → launch command → first meaningful frame (the screen stops "
+        "being blank or splash-identical). p50 / p90 over N launches.",
+    ),
+    ("Warm start", "App in background → brought to the foreground → first frame."),
+    (
+        "CPU %",
+        "App process CPU from sysmontap. The normalization is stated with the value: per-core "
+        "can exceed 100 %; all-cores divides by the number of cores.",
+    ),
+    (
+        "Memory",
+        "physFootprint in MB: the figure iOS uses to decide when to terminate an app. "
+        "BrowserStack's “Memory Used” is the anonymous-memory figure and is shown separately.",
+    ),
+    (
+        "Active second",
+        "A second in which the screen rendered at least one frame per second (fps ≥ 1).",
+    ),
+    (
+        "Idle second",
+        "A second with no screen change. Excluded from the headline FPS (BrowserStack includes "
+        "idle seconds, which lowers its average).",
+    ),
+    (
+        "Slow frame %",
+        "Share of frames in active seconds rendered slower than 16.67 ms. Computed from "
+        "per-second counts, so it is an approximation.",
+    ),
+    ("Frozen frame", "No new frame for ≥ 700 ms while the screen should be changing."),
+    ("Hang", "UI frozen for ≥ 2 s during an active step."),
+    (
+        "Memory growth",
+        "Mean footprint over the last 60 s vs the first 60 s of the scenario (launch timing "
+        "excluded). The window shrinks to a quarter of the run for short runs.",
+    ),
+    (
+        "Battery consumed",
+        "Δ mAh between start and end with the phone unplugged, and % of full-charge capacity. "
+        "The app's share is an estimate.",
+    ),
+    (
+        "Screen load time",
+        "From the step marker to the screen becoming stable (no visual change for 1 s), minus "
+        "the stability window.",
+    ),
+    (
+        "Units",
+        "Disk and network: 1 KB = 1000 bytes, 1 MB = 1000 KB. Times on charts are run time "
+        "(minutes:seconds since the run started).",
+    ),
+    (
+        "Not measured",
+        "The tool did not capture this metric. It is never shown as 0 and never counts as a pass.",
+    ),
+)

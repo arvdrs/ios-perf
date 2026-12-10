@@ -35,13 +35,12 @@ from ios_perf.analysis.network import (
     records_from_rows,
     summarize_requests,
 )
-from ios_perf.analysis.thresholds import not_measured
+from ios_perf.analysis.thresholds import evaluate
 from ios_perf.config import default_thresholds
 from ios_perf.model import (
     AppSize,
     AppStartupTime,
     Artifacts,
-    Audits,
     Availability,
     Battery,
     Conditions,
@@ -534,7 +533,7 @@ def load_browserstack(
             audits=dict(embed.get("audits") or {}),
         ),
     )
-    result.audits = Audits(notMeasured=not_measured(result))
+    result.audits = evaluate(result)
     return ImportedRun(
         result=result,
         timeseries=build_timeseries(embed, start),

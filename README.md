@@ -6,7 +6,8 @@ full design, constraints and milestones.
 
 ## Status
 
-M1: scaffold, result model, BrowserStack importer.
+M1–M2 done: result model, BrowserStack importer, analysis engine, `report.html`, `summary.docx`.
+Device capture (M3+) is next.
 
 ## Development
 
@@ -24,4 +25,14 @@ ios-perf import-browserstack report.zip --out results/my_import
 ```
 
 Writes a result package (`result.json`, `timeseries.csv`, `network.har`, `video.mp4`,
-`syslog.txt`, `crashlogs/`) under `results/`.
+`syslog.txt`, `crashlogs/`, `report.html`, `summary.docx`) under `results/`.
+
+## Reports
+
+```bash
+ios-perf report results/<run>                         # rebuild report.html + summary.docx
+ios-perf report results/<run> --config thresholds.yaml
+ios-perf compare results/<baseline> results/<run>     # adds a comparison section to <run>'s report
+```
+
+Open `report.html` straight from disk; it needs no network. Keep `video.mp4` next to it.

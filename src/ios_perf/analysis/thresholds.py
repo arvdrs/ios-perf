@@ -1,16 +1,18 @@
-"""Thresholds: where each limited metric lives in the result, and which were not measured.
+"""Thresholds: where each limited metric lives in the result, and the pass / warn / fail verdicts.
 
-Pass / fail evaluation is added in M2; this module already decides ``notMeasured`` so a missing
-metric can never be shown as 0 or as a pass.
+A metric without a value is "not measured": it is never shown as 0 or as a pass.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Literal
 
-from ios_perf.model import Result
+from ios_perf.model import Audits, Result, Threshold
 
 ValueGetter = Callable[[Result], float | None]
+Status = Literal["pass", "warn", "fail", "not_measured"]
 
 
 def _screen_load(r: Result) -> float | None:
@@ -32,12 +34,82 @@ METRIC_VALUES: dict[str, ValueGetter] = {
     "screenLoadTimeMs": _screen_load,
 }
 
+#: What each threshold is measured on, shown next to the verdict.
+METRIC_BASIS: dict[str, str] = {
+    "appLaunchTimeMs": "cold start p50",
+    "appSizeMb": "installed size",
+    "slowFramePct": "share of frames slower than 16.67 ms",
+    "frozenFramePct": "share of frozen frames",
+    "cpuAvgPct": "average app CPU",
+    "memoryAvgMb": "average physFootprint",
+    "diskReadMbTotal": "total read",
+    "diskWriteMbTotal": "total written",
+    "networkRxKbTotal": "total downloaded",
+    "screenLoadTimeMs": "slowest step load time",
+}
+
+
+@dataclass(frozen=True)
+class AuditRow:
+    key: str
+    name: str
+    unit: str
+    basis: str
+    value: float | None
+    warn: float
+    error: float
+    status: Status
+    #: Value as a percentage of the warning level (None when not measured).
+    pct_of_limit: float | None
+
+
+def _status(value: float | None, t: Threshold) -> Status:
+    if value is None:
+        return "not_measured"
+    if t.operator == "greaterThan":
+        if value > t.error:
+            return "fail"
+        return "warn" if value > t.warn else "pass"
+    if value < t.error:
+        return "fail"
+    return "warn" if value < t.warn else "pass"
+
+
+def audit_rows(result: Result) -> list[AuditRow]:
+    rows = []
+    for key, t in result.threshold.items():
+        getter = METRIC_VALUES.get(key)
+        value = getter(result) if getter else None
+        pct = None if value is None or t.warn == 0 else round(value / t.warn * 100, 1)
+        rows.append(
+            AuditRow(
+                key=key,
+                name=t.name,
+                unit=t.unit,
+                basis=METRIC_BASIS.get(key, ""),
+                value=value,
+                warn=t.warn,
+                error=t.error,
+                status=_status(value, t),
+                pct_of_limit=pct,
+            )
+        )
+    return rows
+
+
+def evaluate(result: Result) -> Audits:
+    audits = Audits()
+    target = {
+        "pass": audits.passed,
+        "warn": audits.warned,
+        "fail": audits.failed,
+        "not_measured": audits.notMeasured,
+    }
+    for row in audit_rows(result):
+        target[row.status].append(row.name)
+    return audits
+
 
 def not_measured(result: Result) -> list[str]:
     """Display names of thresholded metrics that have no value in ``result``."""
-    names = []
-    for key, threshold in result.threshold.items():
-        getter = METRIC_VALUES.get(key)
-        if getter is None or getter(result) is None:
-            names.append(threshold.name)
-    return names
+    return evaluate(result).notMeasured

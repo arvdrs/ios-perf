@@ -235,7 +235,12 @@ class Threshold(_Model):
 
 
 class Audits(_Model):
+    """Threshold verdicts, by display name. Every threshold is in exactly one list."""
+
     passed: list[str] = Field(default_factory=list)
+    #: Above the warning level but not the error level.
+    warned: list[str] = Field(default_factory=list)
+    #: Above the error level.
     failed: list[str] = Field(default_factory=list)
     notMeasured: list[str] = Field(default_factory=list)
 
@@ -261,6 +266,8 @@ class Artifacts(_Model):
     crashlogs: str | None = None
     html: str | None = None
     docx: str | None = None
+    #: Run time (elapsed_s) at which the video starts, for chart <-> video sync.
+    videoOffsetS: float = 0.0
 
 
 class Source(_Model):
