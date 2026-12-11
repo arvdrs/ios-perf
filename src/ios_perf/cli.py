@@ -1,4 +1,4 @@
-"""Command-line interface (Typer). Device commands (doctor, run, step, stop) arrive in M3-M5."""
+"""Command-line interface (Typer). Device commands run, step and stop arrive in M4-M5."""
 
 from __future__ import annotations
 
@@ -130,3 +130,44 @@ def compare_cmd(
                 fmt_num(row.run, 2, row.unit),
                 row.verdict,
             )
+
+
+@app.command("doctor")
+def doctor_cmd(
+    udid: Annotated[
+        str | None,
+        typer.Option("--udid", envvar="IOS_PERF_UDID", help="Device to check (when several)."),
+    ] = None,
+    as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
+    pair: Annotated[
+        bool, typer.Option("--pair", help="Pair if needed (shows Trust on the iPhone).")
+    ] = False,
+    mount_ddi: Annotated[
+        bool,
+        typer.Option(
+            "--mount-ddi",
+            help="Mount the Developer Disk Image if developer services need it (needs Internet).",
+        ),
+    ] = False,
+) -> None:
+    """Check that this computer and the iPhone are ready for a run (exit 1 if anything FAILs)."""
+    import asyncio
+    import json
+
+    from ios_perf.device.setup import LiveProbe
+    from ios_perf.doctor import DoctorOptions, render_text, run_doctor
+
+    if not log.isEnabledFor(logging.DEBUG):
+        logging.getLogger("pymobiledevice3").setLevel(logging.WARNING)
+    options = DoctorOptions(udid=udid, pair=pair, mount_ddi=mount_ddi)
+    try:
+        report = asyncio.run(run_doctor(LiveProbe(), options))
+    except KeyboardInterrupt:
+        log.error("interrupted")
+        raise typer.Exit(code=130) from None
+    if as_json:
+        typer.echo(json.dumps(report.to_dict(), indent=2))
+    else:
+        typer.echo(render_text(report, style=typer.style))
+    if not report.ok:
+        raise typer.Exit(code=1)

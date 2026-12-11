@@ -16,7 +16,9 @@ dependencies = [
   "PyYAML>=6.0",
   "Jinja2>=3.1",
   "python-docx>=1.1",
-  # pymobiledevice3 is added (pinned to an exact version) in M3, after reading the installed source.
+  # Pinned exactly: module paths and APIs change between releases (CLAUDE.md section 3).
+  # Verified against the installed source and a real iPhone on iOS 27.2.1 (2026-12-11).
+  "pymobiledevice3==11.75.0",
 ]
 
 [project.optional-dependencies]
@@ -64,6 +66,8 @@ files = [
   "src/ios_perf/analysis",
   "src/ios_perf/reports",
   "src/ios_perf/importers",
+  "src/ios_perf/doctor.py",
+  "src/ios_perf/device",
 ]
 strict = true
 

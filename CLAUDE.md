@@ -65,9 +65,13 @@ to them with **pymobiledevice3** (open source, works on macOS, Linux and Windows
 | Crash reports | Crash report copy service | Pull new reports after the run |
 | Device info | Lockdown | Model, iOS version, chip, RAM, resolution, UDID |
 
-**iOS 17+:** developer services need the RemoteXPC tunnel. On Linux this is
-`sudo pymobiledevice3 remote tunneld` (run as a systemd service). On macOS run it in a
-separate terminal during development.
+**iOS 17+:** developer services need the RemoteXPC tunnel. **Decided 2026-12-11:** use
+pymobiledevice3's in-process, **no-root** `UserspaceRsdTunnel` on macOS and Linux — no `sudo tunneld`.
+It allows **one tunnel per process**, so `ios-perf run` owns the tunnel and shares one RSD /
+`DvtProvider` across all collectors; `ios-perf step` reaches the run process over local HTTP.
+pymobiledevice3 is pinned at **11.75.0**. Device findings (iOS 27: DVT works without a mounted DDI;
+USB always charges the phone; screenshot video ≈ 1 fps; FPS without per-frame timing) are in
+`docs/device_notes.md` — read it before M3–M7 work.
 
 **Important:** pymobiledevice3 module paths and APIs change between major versions.
 **Pin the version** in `pyproject.toml` and **verify imports against the installed
@@ -105,11 +109,13 @@ ios-perf-tool/
 ├── pyproject.toml
 ├── src/ios_perf/
 │   ├── cli.py                 # Typer app: doctor, run, step, stop, report, compare
+│   ├── doctor.py              # doctor check engine over a DeviceProbe (no pymobiledevice3 import)
 │   ├── config.py              # thresholds, sample rates, paths (YAML + env overrides)
 │   ├── device/                # adapter over pymobiledevice3 (ONLY place that imports it)
-│   │   ├── connection.py      # discover, pair check, tunnel/RSD handling
-│   │   ├── setup.py           # developer mode, DDI mount, health check
-│   │   └── info.py            # device + app info, app size
+│   │   ├── types.py           # plain types + DeviceProbe protocol (no pymobiledevice3 import)
+│   │   ├── connection.py      # discover, lockdown, no-root tunnel, exception translation
+│   │   ├── setup.py           # DVT round trip, DDI list/mount, LiveProbe (used by doctor)
+│   │   └── info.py            # device identity, battery state (app info/size in M5–M6)
 │   ├── app/
 │   │   └── launch.py          # launch/kill, cold & warm launch timing
 │   ├── collectors/            # each runs in its own thread/task, emits Sample rows
@@ -386,7 +392,7 @@ Must open offline in any browser. Must render the BrowserStack fixture via the i
 |---|---|---|---|
 | M1 | Repo scaffold, pyproject, CI, result model, BrowserStack importer | No | Importer parses the fixture; asserts in section 9 pass — **done 2026-12-10** |
 | M2 | Analysis engine + `report.html` + `summary.docx` | No | Report renders from the imported fixture; launch shows "Not measured"; FPS shows active vs idle — **done 2026-12-10** |
-| M3 | `doctor`: device discovery, pairing, developer mode, DDI, tunnel, charging check | Yes | Clear pass/fail per check on macOS and Linux |
+| M3 | `doctor`: device discovery, pairing, developer mode, DDI, tunnel, charging check | Yes | Clear pass/fail per check on macOS and Linux — **macOS done 2026-12-11** (iPhone 14 Plus, iOS 27.2.1); Linux check pending |
 | M4 | Collectors: sysmon, graphics, network, battery → `timeseries.csv` | Yes | 1 Hz samples for a 5-minute manual session, no gaps > 2 s |
 | M5 | Session flow: run / step / stop; per-step tagging | Yes | Steps appear in result.json and report |
 | M6 | Launch timing (cold/warm) | Yes | 5 cold + 5 warm values, p50/p90 |
