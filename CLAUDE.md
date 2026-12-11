@@ -56,13 +56,13 @@ to them with **pymobiledevice3** (open source, works on macOS, Linux and Windows
 | Disk read / write | DVT `sysmontap`, per process byte counters | Store deltas per sample |
 | FPS, frames | DVT graphics instrument (Core Animation FPS) | Device-wide: app must be foreground |
 | Network up/down per app | DVT network monitor, per process | |
-| API calls, response times, HAR | **mitmproxy** on the host; iPhone Wi-Fi proxy + trusted CA | Needs a build without certificate pinning |
+| API calls, response times, HAR | **mitmproxy** (`mitmdump --set hardump`) on the host's LAN address, port 8080; iPhone Wi-Fi proxy + trusted CA | Needs a build without certificate pinning. Device-wide: includes iOS and other apps' traffic. `network.har` is sanitized before it is kept: credential headers, cookies, secret-named or token-like query values (also in Location/Referer) redacted, bodies removed. No requests → `har` not measured, with the reason from the proxy's connection log |
 | Battery mAh, capacity, current, voltage, temperature | Diagnostics service, battery registry | Phone must **not** be charging during a run |
 | App size | Installation proxy (static + dynamic disk usage) | |
 | Launch / kill app, cold / warm launch time | DVT process control + iOS's own launch signposts (`com.apple.app_launch_measurement`, via the DVT activity-trace tap, filtered on the device) | Repeat 3 to 5 times (default 5) |
-| Video | Screenshot service, frames joined with ffmpeg | Expect a few to ~10 fps; measure and record actual fps |
-| Device logs | syslog / os_trace service | Filter to the app process |
-| Crash reports | Crash report copy service | Pull new reports after the run |
+| Video | DVT screenshot (full PNG, ~0.8 s each) on 2 staggered channels → ffmpeg (libx264, 960 px high, 5 fps constant timeline) | ≈ 2.7–6 captured fps; each frame is held until the next, so video time = run time from `videoOffsetS`; actual fps in `capture.json` |
+| Device logs | **os_trace relay** (structured; the plain syslog relay went silent on iOS 27.2.1) | Kept: non-Debug lines from the app's PID/executable or naming its bundle ID; written in syslog text format |
+| Crash reports | Crash report copy service | List before, flush + list after, pull new `<Executable>-*.ips` into `crashlogs/` |
 | Device info | Lockdown | Model, iOS version, chip, RAM, resolution, UDID |
 
 **iOS 17+:** developer services need the RemoteXPC tunnel. **Decided 2026-12-11:** use
@@ -72,8 +72,8 @@ It allows **one tunnel per process**, so `ios-perf run` owns the tunnel and shar
 (127.0.0.1, random port, token from the run's 0600 state file in `~/.ios-perf/runs/`;
 `IOS_PERF_STATE_DIR` overrides the folder).
 pymobiledevice3 is pinned at **11.75.0**. Device findings (iOS 27: DVT works without a mounted DDI;
-USB always charges the phone; screenshot video ≈ 1 fps; FPS without per-frame timing) are in
-`docs/device_notes.md` — read it before M3–M7 work.
+USB always charges the phone; FPS without per-frame timing; M7 artifact findings) are in
+`docs/device_notes.md` — read it before device work.
 
 **Important:** pymobiledevice3 module paths and APIs change between major versions.
 **Pin the version** in `pyproject.toml` and **verify imports against the installed
@@ -118,7 +118,8 @@ ios-perf-tool/
 │   │   ├── connection.py      # discover, lockdown, no-root tunnel, exception translation
 │   │   ├── setup.py           # DVT round trip, DDI list/mount, LiveProbe (used by doctor)
 │   │   ├── info.py            # device identity, battery state
-│   │   └── instruments.py     # Instruments channels, app lookup/launch, app info + size
+│   │   ├── instruments.py     # Instruments channels, app lookup/launch, app info + size, screenshots
+│   │   └── logs.py            # os_trace log stream, crash report list/pull
 │   ├── app/
 │   │   └── launch.py          # cold & warm launch timing from launch signposts (device calls behind LaunchOps)
 │   ├── collectors/            # asyncio tasks on one shared tunnel; pure parser + async loop each
@@ -130,10 +131,11 @@ ios-perf-tool/
 │   ├── capture/
 │   │   ├── har_proxy.py       # mitmproxy control → network.har
 │   │   ├── video.py           # screenshots → video.mp4
-│   │   ├── syslog.py
-│   │   └── crashlogs.py
+│   │   ├── syslog.py          # app log filter → syslog.txt
+│   │   └── crashlogs.py       # select the app's new crash reports
 │   ├── session/
 │   │   ├── capture.py         # M4: tunnel + collectors + app watcher → records, 15 s CSV flush
+│   │   ├── artifacts.py       # M7: starts/stops syslog, video, crash logs, HAR proxy; keeps errors
 │   │   ├── package.py         # M4: records → timeseries.csv, result.json, capture.json, reports
 │   │   ├── controller.py      # run lifecycle: record → steps (terminal + control server) → stop → package
 │   │   ├── control.py         # local control: 127.0.0.1 HTTP + token, state file ~/.ios-perf/runs/<pid>.json
@@ -416,7 +418,7 @@ Must open offline in any browser. Must render the BrowserStack fixture via the i
 | M4 | Collectors: sysmon, graphics, network, battery → `timeseries.csv` | Yes | 1 Hz samples for a 5-minute manual session, no gaps > 2 s — **done 2026-12-11 on macOS** (5-min Chrome session, max gap 1 s); Linux check pending |
 | M5 | Session flow: run / step / stop; per-step tagging | Yes | Steps appear in result.json and report — **done 2026-12-11 on macOS** (live Settings run, steps marked from another process) |
 | M6 | Launch timing (cold/warm) | Yes | 5 cold + 5 warm values, p50/p90 — **done 2026-12-11 on macOS** (Calculator and Chrome, 10/10 launches each) |
-| M7 | HAR proxy, video, syslog, crash logs | Yes | All artifacts present and linked in report |
+| M7 | HAR proxy, video, syslog, crash logs | Yes | All artifacts present and linked in report — **done 2026-12-11 on macOS** (Chrome via the iPhone's Wi-Fi proxy: 352 requests in the HAR and report) |
 | M8 | Linux install script + systemd tunnel + full Linux run | Yes | Fresh Ubuntu machine → `install_linux.sh` → full run works |
 | M9 | Validation: parallel run vs BrowserStack (+ optional Instruments plugin on Mac) | Yes | Comparison doc; targets: CPU/mem/FPS ±5 %, launch ±100 ms vs Instruments |
 

@@ -228,7 +228,7 @@ dl.defs dd { margin: 0; color: var(--ink-2); }
     <aside class="video-panel">
       {% if r.availability.video and r.artifacts.video %}
       <video id="video" src="{{ r.artifacts.video }}" controls muted playsinline preload="metadata"></video>
-      <div class="hint">Video: <code>{{ r.artifacts.video }}</code> (kept next to this report).</div>
+      <div class="hint">Video: <a href="{{ r.artifacts.video }}">{{ r.artifacts.video }}</a> (kept next to this report).</div>
       {% else %}
       <div class="chart-box"><div class="empty">Video not captured</div></div>
       {% endif %}
@@ -275,6 +275,7 @@ dl.defs dd { margin: 0; color: var(--ink-2); }
 <section class="card" id="network">
   <h2>Network</h2>
   {% for line in ctx.network_text %}<p>{{ line }}</p>{% endfor %}
+  {% if r.availability.har and r.artifacts.har %}<p class="muted">Requests: <a href="{{ r.artifacts.har }}">{{ r.artifacts.har }}</a>{% if not r.source %} (credentials redacted, bodies removed). The proxy records all of the phone's HTTP(S) traffic during the run, so requests from other apps and iOS itself are included; close other apps for a clean capture{% endif %}.</p>{% endif %}
   {% set n = ctx.network %}
   {% if n %}
   <div class="tiles" style="margin-top:12px">
@@ -335,7 +336,7 @@ dl.defs dd { margin: 0; color: var(--ink-2); }
   </tbody></table>
   {% elif r.availability.crashlogs %}<p class="muted">None found.</p>
   {% else %}<p class="nm">Not collected.</p>{% endif %}
-  {% if r.artifacts.syslog %}<p class="muted" style="margin-top:10px">Full device log: <a href="{{ r.artifacts.syslog }}">{{ r.artifacts.syslog }}</a></p>{% endif %}
+  {% if r.artifacts.syslog %}<p class="muted" style="margin-top:10px">Device log: <a href="{{ r.artifacts.syslog }}">{{ r.artifacts.syslog }}</a></p>{% endif %}
 </section>
 
 <!-- 9. Test conditions and metric definitions -->

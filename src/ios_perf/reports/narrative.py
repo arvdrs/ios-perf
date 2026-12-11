@@ -119,12 +119,22 @@ def build(ctx: ReportContext) -> None:
                 + "."
             )
     elif not r.availability.har:
-        ctx.network_text.append("No HAR was captured, so request-level results are not measured.")
+        if r.conditions.proxy and r.source is None:
+            ctx.network_text.append(
+                "The HAR proxy ran but saw no requests (was the iPhone's Wi-Fi proxy set to it?), "
+                "so request-level results are not measured."
+            )
+        else:
+            ctx.network_text.append(
+                "No HAR was captured, so request-level results are not measured."
+            )
 
     # -- diagnostics -------------------------------------------------------------------------
     d = ctx.diagnostics
     dt = ctx.diagnostics_text
-    if d.syslog_available:
+    if d.syslog_available and d.entries == 0:
+        dt.append("The device log has no entries from the app or about it during the run.")
+    elif d.syslog_available:
         dt.append(
             f"The device log has {d.entries:,} entries over {fmt_clock(d.span_s)}, with "
             f"{d.error_lines:,} error lines and {d.warning_lines:,} warnings."

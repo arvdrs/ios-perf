@@ -217,12 +217,29 @@ def run_cmd(
             "--background-app", help="App opened to send the app to the background (warm launch)."
         ),
     ] = "com.apple.Preferences",
+    syslog: Annotated[
+        bool, typer.Option("--syslog/--no-syslog", help="Save the app's device log lines.")
+    ] = True,
+    video: Annotated[
+        bool, typer.Option("--video/--no-video", help="Record the screen to video.mp4 (ffmpeg).")
+    ] = True,
+    crashlogs: Annotated[
+        bool, typer.Option("--crashlogs/--no-crashlogs", help="Pull the app's new crash reports.")
+    ] = True,
+    har: Annotated[
+        bool,
+        typer.Option("--har/--no-har", help="Run the mitmproxy HAR proxy (phone proxy needed)."),
+    ] = True,
+    har_port: Annotated[
+        int, typer.Option("--har-port", min=1, max=65535, help="Port of the HAR proxy.")
+    ] = 8080,
     report: Annotated[
         bool, typer.Option("--report/--no-report", help="Build report.html and summary.docx.")
     ] = True,
 ) -> None:
     """Record a manual session. Mark steps here or with `ios-perf step`; stop with Ctrl+C."""
     from ios_perf.device.types import DeviceError
+    from ios_perf.session.artifacts import ArtifactOptions
     from ios_perf.session.capture import CaptureError
     from ios_perf.session.controller import RunOptions, interactive_stdin, run
     from ios_perf.session.steps import StepError, load_journey
@@ -250,6 +267,9 @@ def run_cmd(
         launch=launch,
         launches=launches,
         background_app=background_app,
+        artifacts=ArtifactOptions(
+            syslog=syslog, crashlogs=crashlogs, video=video, har=har, har_port=har_port
+        ),
         journey=plan,
         out=out,
         results_dir=cfg.results_dir,

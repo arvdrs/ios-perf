@@ -27,6 +27,7 @@ from typing import Any, TextIO
 from ios_perf.app.launch import DEFAULT_BACKGROUND_APP
 from ios_perf.model import Threshold
 from ios_perf.session import control
+from ios_perf.session.artifacts import ArtifactOptions
 from ios_perf.session.capture import Capture, CaptureOptions, record
 from ios_perf.session.package import output_name, write_package
 from ios_perf.session.steps import Journey, JourneyCursor, StepError
@@ -44,6 +45,8 @@ class RunOptions:
     #: Cold and warm launches to time before recording; 0 skips launch timing.
     launches: int = 0
     background_app: str = DEFAULT_BACKGROUND_APP
+    #: Syslog, video, crash reports and HAR proxy (M7).
+    artifacts: ArtifactOptions = field(default_factory=ArtifactOptions)
     journey: Journey | None = None
     out: Path | None = None
     results_dir: Path = Path("results")
@@ -236,6 +239,7 @@ class RunSession:
             launch=o.launch,
             launches=o.launches,
             background_app=o.background_app,
+            artifacts=o.artifacts,
         )
         try:
             return await record(capture_options, self.stop, self._out_dir_for, self._on_ready)

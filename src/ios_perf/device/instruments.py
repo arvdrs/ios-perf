@@ -15,7 +15,7 @@ Collectors open their data channels through these helpers so pymobiledevice3 nam
 from __future__ import annotations
 
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any
@@ -30,6 +30,7 @@ from pymobiledevice3.services.dvt.instruments.dvt_provider import DvtProvider
 from pymobiledevice3.services.dvt.instruments.graphics import Graphics
 from pymobiledevice3.services.dvt.instruments.network_statistics import NetworkStatistics
 from pymobiledevice3.services.dvt.instruments.process_control import ProcessControl
+from pymobiledevice3.services.dvt.instruments.screenshot import Screenshot
 from pymobiledevice3.services.dvt.instruments.sysmontap import Sysmontap
 from pymobiledevice3.services.installation_proxy import InstallationProxyService
 
@@ -223,3 +224,31 @@ async def kill_pid(dvt_conn: Any, pid: int) -> None:
             await pc.kill(pid)
     except Exception as exc:
         raise translate(exc, ErrorKind.SERVICE) from exc
+
+
+@asynccontextmanager
+async def screenshotter(dvt_conn: Any) -> AsyncIterator[Callable[[], Awaitable[bytes]]]:
+    """A function returning one full-resolution PNG screenshot (~0.8 s, ~8.7 MB on iPhone 14 Plus).
+
+    Each `screenshotter` is its own Instruments channel; two channels in parallel roughly double
+    the frame rate (one channel serves one request at a time).
+    """
+    try:
+        shot = Screenshot(dvt_conn)
+        await shot.__aenter__()
+    except Exception as exc:
+        raise translate(exc, ErrorKind.SERVICE) from exc
+
+    async def take() -> bytes:
+        try:
+            return bytes(await shot.get_screenshot())
+        except Exception as exc:
+            raise translate(exc, ErrorKind.SERVICE) from exc
+
+    try:
+        yield take
+    finally:
+        try:
+            await shot.__aexit__(None, None, None)
+        except Exception:
+            log.debug("closing a screenshot channel failed", exc_info=True)

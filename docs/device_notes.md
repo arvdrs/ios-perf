@@ -169,3 +169,36 @@ Open questions for M3/M4:
 * Results (5 + 5, `ios-perf run --launches 5`): Calculator cold 252–262 ms, warm 104–114 ms;
   Chrome cold 136–229 ms (first launch slowest), warm 58–75 ms. The first, unfiltered probe saw
   Calculator cold at 320–391 ms (first launch after a long idle period).
+
+## M7: artifacts (2026-12-11, iOS 27.2.1)
+
+* **Device log.** The syslog relay (`com.apple.syslog_relay`) streamed ~120 lines/s at first, then
+  sent **nothing** (0 lines over USB lockdown and over the tunnel, several sessions, no leftover
+  processes) while the **os_trace relay** kept streaming ~1300–2100 entries/s (most of them
+  Debug). We use os_trace: entries carry pid, process path, level and subsystem/category, so the
+  app filter is exact. Filtering by `pid=` on the device returned nothing for Calculator, so we
+  stream all processes and filter on the host. A Calculator launch: 12 entries from its own PID,
+  90 entries of other processes naming its bundle ID.
+* **Crash reports.** `CrashReportsManager.ls("/")` lists `/<Process>-<date>.ips` plus folders
+  (`Retired`, `DiagnosticLogs`, …); `flush()` before listing moves pending reports in.
+* **Screenshots.** DVT `Screenshot` returns a full-resolution PNG (~8.7 MB) in 0.74–0.86 s. Requests
+  on one channel serialize; two channels staggered by 0.4 s gave 2.7–6 captured fps
+  (6 fps on a mostly static Chrome screen, smaller PNGs). ~22 MB/s over the tunnel did not cause
+  gaps in sysmon/graphics/network/battery (60 s run: max gap 1 s, first values within 2 s).
+* **HAR.** `enable_http_archive_logging` does not give a HAR without an Apple-private entitlement
+  (apps log `Entitled for HAR logging … = 0`). CFNetwork's "Summary" log lines
+  (`Task <uuid> summary for task success {transaction_duration_ms=…, response_status=…}`) give
+  per-request timing and status **without a proxy and without URLs**: a possible fallback for
+  pinned apps. We use mitmproxy (`mitmdump --set hardump=…`, written on SIGINT).
+* **HAR live run** (Chrome, phone proxy → Mac:8080, mitmproxy CA trusted): 352 requests
+  (275 × 200, 5 failed), avg 0.30 s, p95 0.82 s. Requests before the CA was trusted failed TLS
+  (`client does not trust the proxy's certificate for <host>`); mitmdump logs this with
+  `flow_detail=0` (hosts only, no URLs), which the tool now parses to explain an empty HAR.
+  The traffic is device-wide (Apple location / Spotlight services, Safari on mitm.it).
+  The first name-based redaction missed `accessKey`, `sigh`, `af_sig` (a JWT): names now match
+  broadly and token-like values (≥ 20 chars of letters+digits, or `eyJ…`) are redacted whatever
+  the name.
+* **Log volume.** Chrome logged 58k Debug lines in 72 s (11 MB); Debug is now dropped. While
+  browsing, Chrome still logs ~70 Notice/Info lines/s (com.apple.network, WebKit, UIKit).
+* Starting mitmdump and listing crash reports took ~10 s; that now happens before the run clock
+  starts, so the timeseries and video start together (video offset 0.09 s).

@@ -12,10 +12,15 @@ from pathlib import Path
 
 import pandas as pd
 
-from ios_perf.analysis.aggregate import report_from_timeseries, step_metrics
+from ios_perf.analysis.aggregate import report_from_timeseries, request_offsets, step_metrics
 from ios_perf.analysis.binning import coverage
+from ios_perf.analysis.network import RequestRecord, records_from_har, summarize_requests
 from ios_perf.analysis.thresholds import evaluate
 from ios_perf.app.launch import LaunchKind
+from ios_perf.capture.crashlogs import CRASHLOGS_DIR
+from ios_perf.capture.har_proxy import HAR_FILE
+from ios_perf.capture.syslog import SYSLOG_FILE
+from ios_perf.capture.video import VIDEO_FILE
 from ios_perf.config import default_thresholds
 from ios_perf.model import (
     Artifacts,
@@ -50,6 +55,32 @@ def _backend() -> str:
         if sys.platform.startswith("linux")
         else "macos" if sys.platform == "darwin" else sys.platform
     )
+
+
+def _apply_artifacts(capture: Capture, result: Result) -> list[RequestRecord]:
+    """Link the M7 artifacts that were captured; returns the HAR's request records."""
+    art = capture.artifacts
+    if art is None:
+        return []
+    a, avail = result.artifacts, result.availability
+    if art.syslog_ok:
+        a.syslog, avail.syslog = SYSLOG_FILE, True
+    if art.crashlogs_ok:
+        a.crashlogs, avail.crashlogs = f"{CRASHLOGS_DIR}/", True
+    if art.video_ok:
+        a.video, avail.video = VIDEO_FILE, True
+        a.videoOffsetS = art.video_offset_s
+    if art.har is not None:
+        result.conditions.proxy = True
+    if not art.har_ok or art.har is None:
+        return []
+    a.har, avail.har = HAR_FILE, True
+    records = records_from_har(art.har.path)
+    summary = summarize_requests(records)
+    net = result.report.network
+    net.requests, net.failed = summary.requests, summary.failed
+    net.avgResponseMs, net.p95ResponseMs = summary.avg_ms, summary.p95_ms
+    return records
 
 
 def build_result(
@@ -114,10 +145,12 @@ def build_result(
         ),
         artifacts=Artifacts(timeseries="timeseries.csv"),
     )
+    records = _apply_artifacts(capture, result)
     result.threshold = dict(thresholds) if thresholds is not None else default_thresholds()
     if capture.steps.marks:
+        offsets = request_offsets([r.started for r in records], capture.start)
         result.steps = step_metrics(
-            df, capture.steps.to_steps(result.durationS), (), result.durationS
+            df, capture.steps.to_steps(result.durationS), offsets, result.durationS
         )
     result.audits = evaluate(result)
     return result
@@ -184,6 +217,7 @@ def capture_summary(capture: Capture, df: pd.DataFrame) -> dict[str, object]:
         "chargingSeen": capture.charging_seen,
         "steps": [{"name": m.name, "startS": m.t} for m in capture.steps.marks],
         "launches": capture.launches.summary() if capture.launches is not None else None,
+        "artifacts": capture.artifacts.summary() if capture.artifacts is not None else None,
         "journeyMissing": [
             n for n in capture.journey_steps if n not in {m.name for m in capture.steps.marks}
         ],

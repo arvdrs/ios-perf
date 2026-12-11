@@ -7,6 +7,7 @@ fake probe, so CI never needs a device or the device library's import side effec
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import datetime
 from enum import StrEnum
 from typing import Protocol
 
@@ -126,3 +127,16 @@ class LaunchSignpost:
     process: int
     t: float
     text: str = ""
+
+
+@dataclass(frozen=True)
+class LogLine:
+    """One device log entry (from the os_trace relay)."""
+
+    time: datetime
+    pid: int
+    process: str  # executable name of the logging process
+    level: str  # Notice, Info, Debug, Error, Fault
+    message: str
+    subsystem: str | None = None
+    category: str | None = None

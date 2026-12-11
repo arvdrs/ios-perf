@@ -37,6 +37,7 @@ from ios_perf.device import connection, info, instruments
 from ios_perf.device.instruments import AppInfo
 from ios_perf.device.types import BatteryState, DeviceError, DeviceRef, LockdownState
 from ios_perf.reports.timeseries import write_timeseries
+from ios_perf.session.artifacts import ArtifactCapture, ArtifactOptions
 from ios_perf.session.steps import StepTimeline
 
 log = logging.getLogger(__name__)
@@ -67,6 +68,8 @@ class CaptureOptions:
     #: Cold and warm launches to time before recording (M6); 0 skips launch timing.
     launches: int = 0
     background_app: str = DEFAULT_BACKGROUND_APP
+    #: Syslog, video, crash reports, HAR proxy (M7); all off unless asked for.
+    artifacts: ArtifactOptions = field(default_factory=ArtifactOptions)
 
 
 @dataclass
@@ -96,6 +99,8 @@ class Capture:
     journey_steps: list[str] = field(default_factory=list)
     #: Launch timing done before recording, if any.
     launches: LaunchResults | None = None
+    #: Syslog / video / crash reports / HAR recorded with this capture (M7).
+    artifacts: ArtifactCapture | None = None
 
     @property
     def start_ms(self) -> int:
@@ -235,6 +240,18 @@ async def record(
         hardware_cpus = await _with_timeout(instruments.cpu_count(dvt_conn), "hardware info")
         process = AppProcess(app.bundle_id, executable or app.executable, pid)
 
+        out_dir = out_dir_for(state, app, datetime.now(UTC))
+        out_dir.mkdir(parents=True, exist_ok=True)
+        artifacts = ArtifactCapture(
+            options.artifacts,
+            out_dir,
+            process.executable or app.executable or app.bundle_id,
+            app.bundle_id,
+            app_pid=lambda: process.pid,
+            device_name=state.name,
+        )
+        await artifacts.prepare(provider)
+
         start_mono = time.monotonic()
         capture = Capture(
             device=state,
@@ -247,12 +264,13 @@ async def record(
             app_running_at_start=pid is not None,
             steps=StepTimeline(lambda: time.monotonic() - start_mono),
             launches=launch_results,
+            artifacts=artifacts,
         )
-        out_dir = out_dir_for(state, app, capture.start)
-        out_dir.mkdir(parents=True, exist_ok=True)
 
         def emit(values: Values) -> None:
             capture.records.append(Record(time.monotonic() - start_mono, values))
+
+        await artifacts.start(provider, dvt_conn, start_mono)
 
         sysmon = SysmonCollector(dvt_conn, process)
         battery = BatteryCollector(provider)
@@ -298,6 +316,10 @@ async def record(
             capture.charging_seen = battery.parser.charging_seen
             capture.device_memory_total_mb = sysmon.parser.total_mb
             write_timeseries(capture.timeseries(), out_dir)
+            try:
+                await artifacts.stop(provider)
+            except Exception:  # a broken artifact must not lose the recording
+                log.exception("stopping syslog/video/crash/HAR capture failed")
     return capture, out_dir
 
 
