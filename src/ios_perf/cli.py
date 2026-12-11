@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime
 from pathlib import Path
 from typing import Annotated
 
@@ -176,8 +175,15 @@ def doctor_cmd(
 
 @app.command("run")
 def run_cmd(
-    app_id: Annotated[str, typer.Option("--app", "-a", help="Bundle ID of the app under test.")],
     name: Annotated[str, typer.Option("--name", "-n", help="Run name, e.g. the build.")],
+    app_id: Annotated[
+        str | None,
+        typer.Option("--app", "-a", help="Bundle ID of the app (or `app:` in the journey)."),
+    ] = None,
+    journey: Annotated[
+        Path | None,
+        typer.Option("--journey", "-j", exists=True, help="YAML with the expected steps."),
+    ] = None,
     duration: Annotated[
         float | None,
         typer.Option("--duration", "-d", min=1, help="Stop after this many seconds."),
@@ -199,58 +205,94 @@ def run_cmd(
         bool, typer.Option("--report/--no-report", help="Build report.html and summary.docx.")
     ] = True,
 ) -> None:
-    """Record a manual session: use the app on the iPhone, press Ctrl+C to stop."""
-    import asyncio
-    import signal
-
+    """Record a manual session. Mark steps here or with `ios-perf step`; stop with Ctrl+C."""
     from ios_perf.device.types import DeviceError
-    from ios_perf.session.capture import CaptureError, CaptureOptions, record
-    from ios_perf.session.package import output_name, write_package
+    from ios_perf.session.capture import CaptureError
+    from ios_perf.session.controller import RunOptions, interactive_stdin, run
+    from ios_perf.session.steps import StepError, load_journey
 
     if not log.isEnabledFor(logging.DEBUG):
         logging.getLogger("pymobiledevice3").setLevel(logging.WARNING)
     try:
         cfg = load_config(config)
-    except ConfigError as exc:
+        plan = load_journey(journey) if journey else None
+    except (ConfigError, StepError) as exc:
         log.error("%s", exc)
         raise typer.Exit(code=1) from exc
-
-    def out_dir_for(_state: object, _app: object, start: datetime) -> Path:
-        return out or cfg.results_dir / output_name(app_id, name, start)
-
-    def ready(_capture: object, folder: Path) -> None:
-        until = f"for {duration:.0f} s" if duration else "until you press Ctrl+C"
-        log.info("recording to %s %s", folder, until)
-
-    async def main() -> tuple[object, Path]:
-        stop = asyncio.Event()
-        loop = asyncio.get_running_loop()
-
-        def first_signal() -> None:
-            log.info("stopping…  (Ctrl+C again to force)")
-            stop.set()
-            for sig in (signal.SIGINT, signal.SIGTERM):
-                loop.remove_signal_handler(sig)
-
-        for sig in (signal.SIGINT, signal.SIGTERM):
-            loop.add_signal_handler(sig, first_signal)
-        options = CaptureOptions(bundle_id=app_id, udid=udid, duration_s=duration, launch=launch)
-        return await record(options, stop, out_dir_for, ready)
-
+    bundle = app_id or (plan.app if plan else None)
+    if not bundle:
+        log.error("give the app with --app or `app:` in the journey file")
+        raise typer.Exit(code=1)
+    if plan and plan.app and app_id and plan.app != app_id:
+        log.error("--app %s does not match the journey's app %s", app_id, plan.app)
+        raise typer.Exit(code=1)
+    options = RunOptions(
+        bundle_id=bundle,
+        name=name,
+        udid=udid,
+        duration_s=duration,
+        launch=launch,
+        journey=plan,
+        out=out,
+        results_dir=cfg.results_dir,
+        memory_window_s=cfg.memory_growth_window_s,
+        thresholds=cfg.thresholds,
+        reports=report,
+        stdin=interactive_stdin(),
+    )
     try:
-        capture, folder = asyncio.run(main())
+        folder = run(options)
     except (CaptureError, DeviceError) as exc:
         log.error("run failed: %s", exc)
         raise typer.Exit(code=1) from exc
     except KeyboardInterrupt:
         log.error("forced stop: partial timeseries.csv may be in the results folder")
         raise typer.Exit(code=130) from None
-    write_package(
-        capture,  # type: ignore[arg-type]
-        folder,
-        name,
-        cfg.memory_growth_window_s,
-        cfg.thresholds,
-        reports=report,
-    )
     log.info("result package written to %s", folder)
+
+
+@app.command("step")
+def step_cmd(
+    step_name: Annotated[str, typer.Argument(help="Name of the step that starts now.")],
+    udid: Annotated[
+        str | None,
+        typer.Option("--udid", envvar="IOS_PERF_UDID", help="Run to mark (when several)."),
+    ] = None,
+) -> None:
+    """Mark the start of a step in the run that is recording (works from another terminal)."""
+    from ios_perf.session.control import ControlError, request, select_run
+
+    try:
+        state = select_run(udid)
+        reply = request(state, "POST", "/step", {"name": step_name})
+    except ControlError as exc:
+        log.error("%s", exc)
+        raise typer.Exit(code=1) from exc
+    log.info("step %r started at %s (%s)", reply.get("step"), reply.get("clock"), state.name)
+
+
+@app.command("stop")
+def stop_cmd(
+    udid: Annotated[
+        str | None,
+        typer.Option("--udid", envvar="IOS_PERF_UDID", help="Run to stop (when several)."),
+    ] = None,
+    wait: Annotated[
+        bool, typer.Option("--wait/--no-wait", help="Wait until the result package is written.")
+    ] = True,
+) -> None:
+    """Stop the run that is recording; it then writes its result package."""
+    from ios_perf.session.control import ControlError, request, select_run, wait_finished
+
+    try:
+        state = select_run(udid)
+        request(state, "POST", "/stop")
+    except ControlError as exc:
+        log.error("%s", exc)
+        raise typer.Exit(code=1) from exc
+    log.info("stopping %s…", state.name)
+    if wait:
+        if not wait_finished(state):
+            log.error("the run did not finish within 5 minutes; see its terminal")
+            raise typer.Exit(code=1)
+        log.info("result package written to %s", state.results_dir)

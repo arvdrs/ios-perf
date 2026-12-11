@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from ios_perf.analysis.aggregate import report_from_timeseries
+from ios_perf.analysis.aggregate import report_from_timeseries, step_metrics
 from ios_perf.analysis.binning import coverage
 from ios_perf.analysis.thresholds import evaluate
 from ios_perf.config import default_thresholds
@@ -111,6 +111,10 @@ def build_result(
         artifacts=Artifacts(timeseries="timeseries.csv"),
     )
     result.threshold = dict(thresholds) if thresholds is not None else default_thresholds()
+    if capture.steps.marks:
+        result.steps = step_metrics(
+            df, capture.steps.to_steps(result.durationS), (), result.durationS
+        )
     result.audits = evaluate(result)
     return result
 
@@ -174,6 +178,10 @@ def capture_summary(capture: Capture, df: pd.DataFrame) -> dict[str, object]:
         "pidChanges": capture.process.pid_changes,
         "launchedApp": capture.launched_app,
         "chargingSeen": capture.charging_seen,
+        "steps": [{"name": m.name, "startS": m.t} for m in capture.steps.marks],
+        "journeyMissing": [
+            n for n in capture.journey_steps if n not in {m.name for m in capture.steps.marks}
+        ],
         "collectors": per_collector,
     }
 
@@ -193,6 +201,9 @@ def write_package(
     summary = capture_summary(capture, df)
     (out_dir / CAPTURE_FILE).write_text(json.dumps(summary, indent=2, default=str) + "\n")
     log_coverage(summary)
+    missing = summary["journeyMissing"]
+    if isinstance(missing, list) and missing:
+        log.warning("journey steps never marked: %s", ", ".join(missing))
     if reports:
         from ios_perf.reports.build import build_reports
 

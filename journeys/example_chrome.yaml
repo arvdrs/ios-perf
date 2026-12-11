@@ -1,0 +1,10 @@
+# Example journey: the expected steps of a scenario, in order.
+#   ios-perf run --journey journeys/example_chrome.yaml --name "chrome 133"
+# Press Enter in the run's terminal to start each step (Enter after the last one stops the run),
+# or mark them from another terminal with `ios-perf step <name>`.
+app: com.google.chrome.ios
+steps:
+  - open_new_tab
+  - search
+  - open_result
+  - scroll_article

@@ -75,5 +75,6 @@ strict = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["tests"]
 markers = ["device: needs a real iPhone connected over USB (skipped by default)"]
 addopts = "-m 'not device'"

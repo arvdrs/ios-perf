@@ -8,7 +8,8 @@ full design, constraints and milestones.
 
 M1–M2 done: result model, BrowserStack importer, analysis engine, `report.html`, `summary.docx`.
 M3 `doctor` and M4 collectors (`ios-perf run`) work on macOS against a real iPhone (iOS 27);
-a 5-minute manual session passed (max gap 1 s); the Linux check is pending. Steps (M5) are next.
+a 5-minute manual session passed (max gap 1 s); the Linux check is pending. M5 steps
+(`ios-perf step` / `ios-perf stop`, journeys) work; launch timing (M6) is next.
 
 ## Development
 
@@ -41,7 +42,23 @@ ios-perf run --app com.example.app --name smoke --duration 300  # stop after 5 m
 The app is launched if it is not running (`--no-launch` to require it open). Results go to
 `results/<app>_<name>_<YYYY-MM-DD_HHMM>/`: `timeseries.csv` (1 row per second, flushed every
 15 s), `result.json`, `capture.json` (what each collector captured, gaps, errors), `report.html`
-and `summary.docx`. Steps, launch timing, HAR, video and logs come in M5–M7.
+and `summary.docx`. Launch timing, HAR, video and logs come in M6–M7.
+
+### Steps
+
+Mark where each part of the scenario starts; the report then has a row per step.
+
+```bash
+ios-perf step login            # from another terminal: "login" starts now
+ios-perf step "fund details"
+ios-perf stop                  # end the run (or Ctrl+C in the run's terminal)
+```
+
+In the run's own terminal you can also type a step name and press Enter. With a journey file
+(`--journey journeys/x.yaml`, see `journeys/example_chrome.yaml`) the run prompts for the next
+expected step: press Enter to start it, and Enter after the last one stops the run. A step lasts
+until the next one starts; seconds before the first step have no step. Several phones at once:
+pass `--udid` (or `IOS_PERF_UDID`) to `step` and `stop`.
 A phone on USB is always charging, so `doctor` warns that battery results will be estimated.
 
 ## Import a BrowserStack package

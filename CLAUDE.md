@@ -68,7 +68,9 @@ to them with **pymobiledevice3** (open source, works on macOS, Linux and Windows
 **iOS 17+:** developer services need the RemoteXPC tunnel. **Decided 2026-12-11:** use
 pymobiledevice3's in-process, **no-root** `UserspaceRsdTunnel` on macOS and Linux — no `sudo tunneld`.
 It allows **one tunnel per process**, so `ios-perf run` owns the tunnel and shares one RSD /
-`DvtProvider` across all collectors; `ios-perf step` reaches the run process over local HTTP.
+`DvtProvider` across all collectors; `ios-perf step` reaches the run process over local HTTP
+(127.0.0.1, random port, token from the run's 0600 state file in `~/.ios-perf/runs/`;
+`IOS_PERF_STATE_DIR` overrides the folder).
 pymobiledevice3 is pinned at **11.75.0**. Device findings (iOS 27: DVT works without a mounted DDI;
 USB always charges the phone; screenshot video ≈ 1 fps; FPS without per-frame timing) are in
 `docs/device_notes.md` — read it before M3–M7 work.
@@ -133,8 +135,9 @@ ios-perf-tool/
 │   ├── session/
 │   │   ├── capture.py         # M4: tunnel + collectors + app watcher → records, 15 s CSV flush
 │   │   ├── package.py         # M4: records → timeseries.csv, result.json, capture.json, reports
-│   │   ├── controller.py      # run lifecycle: prepare → launch timing → record → stop (M5–M6)
-│   │   └── steps.py           # step markers (CLI + local socket/HTTP so `step` works from another terminal)
+│   │   ├── controller.py      # run lifecycle: record → steps (terminal + control server) → stop → package
+│   │   ├── control.py         # local control: 127.0.0.1 HTTP + token, state file ~/.ios-perf/runs/<pid>.json
+│   │   └── steps.py           # step timeline (run seconds), name rules, journey YAML + cursor
 │   ├── analysis/
 │   │   ├── binning.py         # 1 s binning rules (shared by importer and collectors), coverage
 │   │   ├── aggregate.py       # avg, p50, p90, p95, max, totals; overall + per step
@@ -214,6 +217,10 @@ battery_mah, battery_pct, current_ma, voltage_mv, temp_c
 Missing values are empty, never 0 (0 means measured zero).
 
 - `slow_frames`: frames slower than 16.67 ms in that second (needed for per-step slow-frame %).
+- `step` (our runs): the step that started at or before that second (a step lasts until the next
+  one starts; empty before the first). `steps[].startS` / `endS` are run seconds with ms precision,
+  so a step's window covers seconds `startS <= s < endS`. Step names: letters, digits, spaces and
+  `_ - . : / ( ) +`, ≤ 64 chars. `steps[].requests` stays empty until HAR capture (M7).
 - `battery_mah`: cumulative mAh consumed since the run started (BrowserStack's series is the same).
   Device-wide; negative while charging. A run that saw charging stores the series but reports
   battery consumption as not measured.
@@ -405,7 +412,7 @@ Must open offline in any browser. Must render the BrowserStack fixture via the i
 | M2 | Analysis engine + `report.html` + `summary.docx` | No | Report renders from the imported fixture; launch shows "Not measured"; FPS shows active vs idle — **done 2026-12-10** |
 | M3 | `doctor`: device discovery, pairing, developer mode, DDI, tunnel, charging check | Yes | Clear pass/fail per check on macOS and Linux — **macOS done 2026-12-11** (iPhone 14 Plus, iOS 27.2.1); Linux check pending |
 | M4 | Collectors: sysmon, graphics, network, battery → `timeseries.csv` | Yes | 1 Hz samples for a 5-minute manual session, no gaps > 2 s — **done 2026-12-11 on macOS** (5-min Chrome session, max gap 1 s); Linux check pending |
-| M5 | Session flow: run / step / stop; per-step tagging | Yes | Steps appear in result.json and report |
+| M5 | Session flow: run / step / stop; per-step tagging | Yes | Steps appear in result.json and report — **done 2026-12-11 on macOS** (live Settings run, steps marked from another process) |
 | M6 | Launch timing (cold/warm) | Yes | 5 cold + 5 warm values, p50/p90 |
 | M7 | HAR proxy, video, syslog, crash logs | Yes | All artifacts present and linked in report |
 | M8 | Linux install script + systemd tunnel + full Linux run | Yes | Fresh Ubuntu machine → `install_linux.sh` → full run works |

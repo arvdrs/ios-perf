@@ -12,7 +12,7 @@ import asyncio
 import contextlib
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -30,6 +30,7 @@ from ios_perf.device import connection, info, instruments
 from ios_perf.device.instruments import AppInfo
 from ios_perf.device.types import BatteryState, DeviceError, DeviceRef, LockdownState
 from ios_perf.reports.timeseries import write_timeseries
+from ios_perf.session.steps import StepTimeline
 
 log = logging.getLogger(__name__)
 
@@ -79,13 +80,20 @@ class Capture:
     start_mono: float = 0.0
     #: Whether the app had a PID when recording started.
     app_running_at_start: bool = True
+    #: Step marks (M5). Its clock is set when recording starts.
+    steps: StepTimeline = field(default_factory=lambda: StepTimeline(lambda: 0.0))
+    #: Expected step names from a journey file, if one was given.
+    journey_steps: list[str] = field(default_factory=list)
 
     @property
     def start_ms(self) -> int:
         return int(self.start.timestamp() * 1000)
 
     def timeseries(self) -> pd.DataFrame:
-        return bin_records(list(self.records), self.start_ms)
+        """1 s rows with the ``step`` column filled from the step marks."""
+        df = bin_records(list(self.records), self.start_ms)
+        df["step"] = pd.Series(self.steps.column(len(df)), index=df.index, dtype="object")
+        return df
 
     def app_running(self, seconds: int) -> list[bool]:
         """Per run second: was the app running (it had a PID) during that second?"""
@@ -170,7 +178,7 @@ async def record(
     options: CaptureOptions,
     stop: asyncio.Event,
     out_dir_for: Callable[[LockdownState, AppInfo, datetime], Path],
-    on_ready: Callable[[Capture, Path], None] | None = None,
+    on_ready: Callable[[Capture, Path], Awaitable[None]] | None = None,
 ) -> tuple[Capture, Path]:
     """Record until `options.duration_s` passes or `stop` is set; return the capture and folder."""
     udid = await select_device(options.udid)
@@ -205,6 +213,7 @@ async def record(
             launched_app=launched,
             start_mono=start_mono,
             app_running_at_start=pid is not None,
+            steps=StepTimeline(lambda: time.monotonic() - start_mono),
         )
         out_dir = out_dir_for(state, app, capture.start)
         out_dir.mkdir(parents=True, exist_ok=True)
@@ -240,9 +249,9 @@ async def record(
 
         flusher = asyncio.create_task(flush(), name="flush")
         watcher = asyncio.create_task(watch_app(), name="app-watch")
-        if on_ready:
-            on_ready(capture, out_dir)
         try:
+            if on_ready:
+                await on_ready(capture, out_dir)
             if options.duration_s is not None:
                 with contextlib.suppress(TimeoutError):
                     await asyncio.wait_for(stop.wait(), options.duration_s)
