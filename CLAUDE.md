@@ -115,10 +115,11 @@ ios-perf-tool/
 │   │   ├── types.py           # plain types + DeviceProbe protocol (no pymobiledevice3 import)
 │   │   ├── connection.py      # discover, lockdown, no-root tunnel, exception translation
 │   │   ├── setup.py           # DVT round trip, DDI list/mount, LiveProbe (used by doctor)
-│   │   └── info.py            # device identity, battery state (app info/size in M5–M6)
+│   │   ├── info.py            # device identity, battery state
+│   │   └── instruments.py     # Instruments channels, app lookup/launch, app info + size
 │   ├── app/
 │   │   └── launch.py          # launch/kill, cold & warm launch timing
-│   ├── collectors/            # each runs in its own thread/task, emits Sample rows
+│   ├── collectors/            # asyncio tasks on one shared tunnel; pure parser + async loop each
 │   │   ├── base.py
 │   │   ├── sysmon.py          # cpu, threads, ctx switches, memory, disk, device memory
 │   │   ├── graphics.py        # fps, frames
@@ -130,9 +131,12 @@ ios-perf-tool/
 │   │   ├── syslog.py
 │   │   └── crashlogs.py
 │   ├── session/
-│   │   ├── controller.py      # run lifecycle: prepare → launch timing → record → stop
+│   │   ├── capture.py         # M4: tunnel + collectors + app watcher → records, 15 s CSV flush
+│   │   ├── package.py         # M4: records → timeseries.csv, result.json, capture.json, reports
+│   │   ├── controller.py      # run lifecycle: prepare → launch timing → record → stop (M5–M6)
 │   │   └── steps.py           # step markers (CLI + local socket/HTTP so `step` works from another terminal)
 │   ├── analysis/
+│   │   ├── binning.py         # 1 s binning rules (shared by importer and collectors), coverage
 │   │   ├── aggregate.py       # avg, p50, p90, p95, max, totals; overall + per step
 │   │   ├── frames.py          # slow / frozen frames, idle vs active seconds
 │   │   ├── memory.py          # growth detection
@@ -211,7 +215,14 @@ Missing values are empty, never 0 (0 means measured zero).
 
 - `slow_frames`: frames slower than 16.67 ms in that second (needed for per-step slow-frame %).
 - `battery_mah`: cumulative mAh consumed since the run started (BrowserStack's series is the same).
+  Device-wide; negative while charging. A run that saw charging stores the series but reports
+  battery consumption as not measured.
 - `ctx_switches`: cumulative counter (last value in the second).
+- `cpu_pct` (our runs): sysmontap `cpuUsage`, **per-core** (100 = one core busy); `result.json`
+  says `"normalization": "per-core"` and `device.cpu` gives the core count. Confirm vs BrowserStack in M9.
+- Memory columns are **MiB** (1024² bytes), as Xcode/Instruments show "MB". `dev_mem_used_mb` =
+  active + wired + compressor pages, `dev_mem_free_mb` = physical − used (16 KiB pages).
+- `fps` / `frames` are device-wide (Core Animation); `slow_frames` stays empty (no per-frame timing).
 - Disk and network units are decimal: 1 KB = 1000 bytes, 1 MB = 1000 KB (BrowserStack's convention,
   so the copied thresholds keep their meaning).
 - Binning to 1 s: counters (disk, network, frames, slow_frames) are summed, levels averaged. A source
@@ -393,7 +404,7 @@ Must open offline in any browser. Must render the BrowserStack fixture via the i
 | M1 | Repo scaffold, pyproject, CI, result model, BrowserStack importer | No | Importer parses the fixture; asserts in section 9 pass — **done 2026-12-10** |
 | M2 | Analysis engine + `report.html` + `summary.docx` | No | Report renders from the imported fixture; launch shows "Not measured"; FPS shows active vs idle — **done 2026-12-10** |
 | M3 | `doctor`: device discovery, pairing, developer mode, DDI, tunnel, charging check | Yes | Clear pass/fail per check on macOS and Linux — **macOS done 2026-12-11** (iPhone 14 Plus, iOS 27.2.1); Linux check pending |
-| M4 | Collectors: sysmon, graphics, network, battery → `timeseries.csv` | Yes | 1 Hz samples for a 5-minute manual session, no gaps > 2 s |
+| M4 | Collectors: sysmon, graphics, network, battery → `timeseries.csv` | Yes | 1 Hz samples for a 5-minute manual session, no gaps > 2 s — **done 2026-12-11 on macOS** (5-min Chrome session, max gap 1 s); Linux check pending |
 | M5 | Session flow: run / step / stop; per-step tagging | Yes | Steps appear in result.json and report |
 | M6 | Launch timing (cold/warm) | Yes | 5 cold + 5 warm values, p50/p90 |
 | M7 | HAR proxy, video, syslog, crash logs | Yes | All artifacts present and linked in report |

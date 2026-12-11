@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from datetime import datetime
 from pathlib import Path
 from typing import Annotated
 
@@ -171,3 +172,85 @@ def doctor_cmd(
         typer.echo(render_text(report, style=typer.style))
     if not report.ok:
         raise typer.Exit(code=1)
+
+
+@app.command("run")
+def run_cmd(
+    app_id: Annotated[str, typer.Option("--app", "-a", help="Bundle ID of the app under test.")],
+    name: Annotated[str, typer.Option("--name", "-n", help="Run name, e.g. the build.")],
+    duration: Annotated[
+        float | None,
+        typer.Option("--duration", "-d", min=1, help="Stop after this many seconds."),
+    ] = None,
+    udid: Annotated[
+        str | None,
+        typer.Option("--udid", envvar="IOS_PERF_UDID", help="Device to use (when several)."),
+    ] = None,
+    out: Annotated[
+        Path | None, typer.Option("--out", "-o", help="Output folder (default: under results/).")
+    ] = None,
+    config: Annotated[
+        Path | None, typer.Option("--config", "-c", exists=True, help="YAML config file.")
+    ] = None,
+    launch: Annotated[
+        bool, typer.Option("--launch/--no-launch", help="Launch the app if it is not running.")
+    ] = True,
+    report: Annotated[
+        bool, typer.Option("--report/--no-report", help="Build report.html and summary.docx.")
+    ] = True,
+) -> None:
+    """Record a manual session: use the app on the iPhone, press Ctrl+C to stop."""
+    import asyncio
+    import signal
+
+    from ios_perf.device.types import DeviceError
+    from ios_perf.session.capture import CaptureError, CaptureOptions, record
+    from ios_perf.session.package import output_name, write_package
+
+    if not log.isEnabledFor(logging.DEBUG):
+        logging.getLogger("pymobiledevice3").setLevel(logging.WARNING)
+    try:
+        cfg = load_config(config)
+    except ConfigError as exc:
+        log.error("%s", exc)
+        raise typer.Exit(code=1) from exc
+
+    def out_dir_for(_state: object, _app: object, start: datetime) -> Path:
+        return out or cfg.results_dir / output_name(app_id, name, start)
+
+    def ready(_capture: object, folder: Path) -> None:
+        until = f"for {duration:.0f} s" if duration else "until you press Ctrl+C"
+        log.info("recording to %s %s", folder, until)
+
+    async def main() -> tuple[object, Path]:
+        stop = asyncio.Event()
+        loop = asyncio.get_running_loop()
+
+        def first_signal() -> None:
+            log.info("stopping…  (Ctrl+C again to force)")
+            stop.set()
+            for sig in (signal.SIGINT, signal.SIGTERM):
+                loop.remove_signal_handler(sig)
+
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            loop.add_signal_handler(sig, first_signal)
+        options = CaptureOptions(bundle_id=app_id, udid=udid, duration_s=duration, launch=launch)
+        return await record(options, stop, out_dir_for, ready)
+
+    try:
+        capture, folder = asyncio.run(main())
+    except (CaptureError, DeviceError) as exc:
+        log.error("run failed: %s", exc)
+        raise typer.Exit(code=1) from exc
+    except KeyboardInterrupt:
+        log.error("forced stop: partial timeseries.csv may be in the results folder")
+        raise typer.Exit(code=130) from None
+    write_package(
+        capture,  # type: ignore[arg-type]
+        folder,
+        name,
+        cfg.memory_growth_window_s,
+        cfg.thresholds,
+        reports=report,
+    )
+    log.info("result package written to %s", folder)

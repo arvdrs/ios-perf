@@ -1,0 +1,266 @@
+"""One recording: open the tunnel once, run every collector on it, bin to 1 s rows.
+
+Lifecycle (M4): resolve device and app → open tunnel + Instruments connection → find or launch
+the app → run collectors until the duration ends or `stop` is set (Ctrl+C) → stop collectors →
+return the records. ``timeseries.csv`` is flushed every few seconds so a crash still leaves
+partial results. Steps (M5) and launch timing (M6) build on this.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import pandas as pd
+
+from ios_perf.analysis.binning import Record, bin_records
+from ios_perf.collectors.base import AppProcess, Collector, Values
+from ios_perf.collectors.battery import BatteryCollector
+from ios_perf.collectors.graphics import GraphicsCollector
+from ios_perf.collectors.network import NetworkCollector
+from ios_perf.collectors.sysmon import SysmonCollector
+from ios_perf.device import connection, info, instruments
+from ios_perf.device.instruments import AppInfo
+from ios_perf.device.types import BatteryState, DeviceError, DeviceRef, LockdownState
+from ios_perf.reports.timeseries import write_timeseries
+
+log = logging.getLogger(__name__)
+
+#: Seconds between partial timeseries.csv writes.
+FLUSH_EVERY_S = 15.0
+#: Restarts allowed per collector after an error (with a short pause) before giving up.
+MAX_RESTARTS = 5
+RESTART_PAUSE_S = 2.0
+#: Seconds to wait for collectors to leave their channels when stopping.
+STOP_TIMEOUT_S = 10.0
+#: Seconds between checks of the app's PID (exit / relaunch).
+APP_WATCH_S = 3.0
+#: Seconds allowed for each setup call (device, app lookup, tunnel, pid).
+SETUP_TIMEOUT_S = 45.0
+
+
+class CaptureError(RuntimeError):
+    """Setup failed with a message the tester can act on."""
+
+
+@dataclass
+class CaptureOptions:
+    bundle_id: str
+    udid: str | None = None
+    duration_s: float | None = None
+    launch: bool = True
+
+
+@dataclass
+class Capture:
+    """Everything a recording produced; `session.package` turns it into a result package."""
+
+    device: LockdownState
+    app: AppInfo
+    process: AppProcess
+    cpu_count: int | None
+    start: datetime
+    end: datetime | None = None
+    records: list[Record] = field(default_factory=list)
+    battery_first: BatteryState | None = None
+    battery_last: BatteryState | None = None
+    charging_seen: bool = False
+    device_memory_total_mb: float | None = None
+    errors: dict[str, str] = field(default_factory=dict)
+    launched_app: bool = False
+    #: time.monotonic() at `start`, to place app PID changes on the run's timeline.
+    start_mono: float = 0.0
+    #: Whether the app had a PID when recording started.
+    app_running_at_start: bool = True
+
+    @property
+    def start_ms(self) -> int:
+        return int(self.start.timestamp() * 1000)
+
+    def timeseries(self) -> pd.DataFrame:
+        return bin_records(list(self.records), self.start_ms)
+
+    def app_running(self, seconds: int) -> list[bool]:
+        """Per run second: was the app running (it had a PID) during that second?"""
+        mask = [self.app_running_at_start] * seconds
+        for t, pid in self.process.pid_times:
+            first = max(0, int(t - self.start_mono))
+            for i in range(first, seconds):
+                mask[i] = pid is not None
+        return mask
+
+
+async def _with_timeout(awaitable: Any, what: str) -> Any:
+    try:
+        return await asyncio.wait_for(awaitable, SETUP_TIMEOUT_S)
+    except TimeoutError as exc:
+        raise CaptureError(f"{what}: no answer within {SETUP_TIMEOUT_S:.0f} s") from exc
+
+
+async def select_device(udid: str | None) -> str:
+    devices: list[DeviceRef] = await _with_timeout(connection.list_devices(), "usbmuxd")
+    if udid:
+        wanted = udid.replace("-", "").lower()
+        for d in devices:
+            if d.udid.replace("-", "").lower() == wanted:
+                return d.udid
+        raise CaptureError(f"no connected device has UDID {udid} (run `ios-perf doctor`)")
+    if not devices:
+        raise CaptureError("no iPhone connected (run `ios-perf doctor`)")
+    if len(devices) > 1:
+        raise CaptureError("several devices connected: choose one with --udid or IOS_PERF_UDID")
+    return devices[0].udid
+
+
+async def _prepare(udid: str, bundle_id: str) -> tuple[LockdownState, AppInfo]:
+    async with connection.open_lockdown(udid) as lockdown:
+        state = await info.lockdown_state(lockdown)
+        if not state.paired:
+            raise CaptureError("the iPhone does not trust this computer (run `ios-perf doctor`)")
+        if state.developer_mode is False:
+            raise CaptureError("Developer Mode is off (run `ios-perf doctor`)")
+        app = await instruments.app_info(lockdown, bundle_id)
+    if app is None:
+        raise CaptureError(f"{bundle_id} is not installed on {state.name}")
+    return state, app
+
+
+async def _guard(
+    collector: Collector, emit: Callable[[Values], None], errors: dict[str, str]
+) -> None:
+    """Run a collector; restart it after an error so one hiccup does not end its series."""
+    restarts = 0
+    while True:
+        try:
+            await collector.run(emit)
+            return
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            message = (
+                exc.message if isinstance(exc, DeviceError) else f"{type(exc).__name__}: {exc}"
+            )
+            errors[collector.name] = message
+            if restarts >= MAX_RESTARTS:
+                log.error(
+                    "%s collector stopped after %d restarts: %s", collector.name, restarts, message
+                )
+                return
+            restarts += 1
+            log.warning("%s collector error (%s); restarting", collector.name, message)
+            await asyncio.sleep(RESTART_PAUSE_S)
+
+
+async def _stop_tasks(tasks: list[asyncio.Task[Any]]) -> None:
+    for task in tasks:
+        task.cancel()
+    _, pending = await asyncio.wait(tasks, timeout=STOP_TIMEOUT_S)
+    if pending:
+        log.warning("%d collector(s) did not stop within %.0f s", len(pending), STOP_TIMEOUT_S)
+
+
+async def record(
+    options: CaptureOptions,
+    stop: asyncio.Event,
+    out_dir_for: Callable[[LockdownState, AppInfo, datetime], Path],
+    on_ready: Callable[[Capture, Path], None] | None = None,
+) -> tuple[Capture, Path]:
+    """Record until `options.duration_s` passes or `stop` is set; return the capture and folder."""
+    udid = await select_device(options.udid)
+    state, app = await _with_timeout(_prepare(udid, options.bundle_id), "device setup")
+    ios = state.ios_version
+
+    async with (
+        connection.developer_provider(udid, ios) as provider,
+        instruments.dvt(provider) as dvt_conn,
+    ):
+        pid = await _with_timeout(instruments.pid_for_bundle(dvt_conn, app.bundle_id), "app lookup")
+        launched = False
+        if pid is None:
+            if not options.launch:
+                raise CaptureError(
+                    f"{app.name or app.bundle_id} is not running (open it, or drop --no-launch)"
+                )
+            log.info("launching %s", app.name or app.bundle_id)
+            pid = await _with_timeout(instruments.launch_app(dvt_conn, app.bundle_id), "app launch")
+            launched = True
+        executable = await _with_timeout(instruments.process_name(dvt_conn, pid), "process name")
+        hardware_cpus = await _with_timeout(instruments.cpu_count(dvt_conn), "hardware info")
+        process = AppProcess(app.bundle_id, executable or app.executable, pid)
+
+        start_mono = time.monotonic()
+        capture = Capture(
+            device=state,
+            app=app,
+            process=process,
+            cpu_count=hardware_cpus,
+            start=datetime.now(UTC),
+            launched_app=launched,
+            start_mono=start_mono,
+            app_running_at_start=pid is not None,
+        )
+        out_dir = out_dir_for(state, app, capture.start)
+        out_dir.mkdir(parents=True, exist_ok=True)
+
+        def emit(values: Values) -> None:
+            capture.records.append(Record(time.monotonic() - start_mono, values))
+
+        sysmon = SysmonCollector(dvt_conn, process)
+        battery = BatteryCollector(provider)
+        collectors: list[Collector] = [
+            sysmon,
+            GraphicsCollector(dvt_conn),
+            NetworkCollector(dvt_conn, process),
+            battery,
+        ]
+        tasks = [
+            asyncio.create_task(_guard(c, emit, capture.errors), name=c.name) for c in collectors
+        ]
+
+        async def flush() -> None:
+            while True:
+                await asyncio.sleep(FLUSH_EVERY_S)
+                write_timeseries(capture.timeseries(), out_dir)
+
+        async def watch_app() -> None:
+            """Follow the app's PID: exits and relaunches change it."""
+            while True:
+                await asyncio.sleep(APP_WATCH_S)
+                try:
+                    process.set_pid(await instruments.pid_for_bundle(dvt_conn, app.bundle_id))
+                except DeviceError as exc:
+                    log.debug("app watch failed: %s", exc.message)
+
+        flusher = asyncio.create_task(flush(), name="flush")
+        watcher = asyncio.create_task(watch_app(), name="app-watch")
+        if on_ready:
+            on_ready(capture, out_dir)
+        try:
+            if options.duration_s is not None:
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(stop.wait(), options.duration_s)
+            else:
+                await stop.wait()
+        finally:
+            capture.end = datetime.now(UTC)
+            await _stop_tasks([*tasks, flusher, watcher])
+            capture.battery_first = battery.parser.first
+            capture.battery_last = battery.parser.last
+            capture.charging_seen = battery.parser.charging_seen
+            capture.device_memory_total_mb = sysmon.parser.total_mb
+            write_timeseries(capture.timeseries(), out_dir)
+    return capture, out_dir
+
+
+def collector_columns() -> dict[str, tuple[str, ...]]:
+    return {
+        c.name: c.columns
+        for c in (SysmonCollector, GraphicsCollector, NetworkCollector, BatteryCollector)
+    }

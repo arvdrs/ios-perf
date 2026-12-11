@@ -12,7 +12,8 @@ METRIC_DEFINITIONS: tuple[tuple[str, str], ...] = (
     (
         "CPU %",
         "App process CPU from sysmontap. The normalization is stated with the value: per-core "
-        "can exceed 100 %; all-cores divides by the number of cores.",
+        "(our runs: 100 % = one core fully busy, so it can exceed 100 %); all-cores divides by "
+        "the number of cores.",
     ),
     (
         "Memory",
@@ -46,14 +47,20 @@ METRIC_DEFINITIONS: tuple[tuple[str, str], ...] = (
         "The app's share is an estimate.",
     ),
     (
+        "Device memory",
+        "Used = active + wired + compressed pages; free = the rest of physical memory (free, "
+        "inactive and speculative pages, which iOS can reclaim).",
+    ),
+    (
         "Screen load time",
         "From the step marker to the screen becoming stable (no visual change for 1 s), minus "
         "the stability window.",
     ),
     (
         "Units",
-        "Disk and network: 1 KB = 1000 bytes, 1 MB = 1000 KB. Times on charts are run time "
-        "(minutes:seconds since the run started).",
+        "Disk and network: 1 KB = 1000 bytes, 1 MB = 1000 KB. Memory: 1 MB = 1024 × 1024 "
+        "bytes, as Xcode shows it. Times on charts are run time (minutes:seconds since the run "
+        "started).",
     ),
     (
         "Not measured",

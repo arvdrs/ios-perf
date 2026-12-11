@@ -68,6 +68,8 @@ files = [
   "src/ios_perf/importers",
   "src/ios_perf/doctor.py",
   "src/ios_perf/device",
+  "src/ios_perf/collectors",
+  "src/ios_perf/session",
 ]
 strict = true
 

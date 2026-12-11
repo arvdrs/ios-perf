@@ -3,6 +3,53 @@
 Findings from real devices, kept so later milestones don't rediscover them. Newest first.
 Never record UDIDs, serial numbers or other identifiers here.
 
+## 2026-12-11 · M4 collectors (same phone, iOS 27.2.1)
+
+All four collectors share one tunnel and one Instruments (DTX) connection without trouble.
+
+* **Sysmontap rows are deltas.** Only the first two rows list every process (~745); after that a
+  row lists only processes whose values changed (~60–90). An idle or suspended app therefore
+  disappears from rows. "Absent" means "unchanged", so the parser keeps the app's last values, and
+  a separate watcher re-reads the app's PID every 3 s (`ProcessControl`) to catch exits and
+  relaunches. Without this, a backgrounded app looked like it had quit after 2 s.
+* Sysmontap returns values in the order the attributes were requested (process and system). The
+  `SystemAttributes` / `ProcessesAttributes` name lists only arrive in the first row; don't rely on them.
+* Rows also include non-dict payloads (a bare string `'k'`): skip them.
+* Process and system rows arrive every ~1.0 s with `interval_ms=1000`; the first process row has
+  `cpuUsage = None`.
+* System memory is in 16 KiB pages: active + inactive + wire + compressor + free + speculative =
+  `physMemSize` exactly (363,711 pages = 5,683 MiB on this 6 GB phone).
+* `cpuUsage` is per-core percent (SpringBoard ~1.3 while idle; system total ~30–40 on 6 cores).
+* Per-app network: Xcode's network gauge (`NetworkStatistics`) gives cumulative per-PID
+  `net.rx.bytes` / `net.tx.bytes` once a second; it is bound to a PID, so it is reopened on relaunch.
+  Sysmontap's own per-process attributes have no network counters.
+* Per-app **energy** is available too (Xcode's energy gauge, `EnergyMonitor`: `energy.cost`,
+  `energy.cpu.cost`, …, per PID). Not collected yet; a candidate for the app's battery share.
+* Graphics FPS arrives every ~1.015 s; the value is device-wide.
+* Battery registry read takes ~30 ms over the tunnel; polled at 1 Hz.
+* App info (installation proxy, 0.07 s): name, version, build, executable; disk usage is only
+  reported for user apps (system apps give none → app size "Not measured").
+* `ProcessControl.launch(bundle, kill_existing=False)` opens an app that isn't running.
+
+Trial runs: Settings in the background 30 s and Calculator launched by the tool 18 s (stopped with
+Ctrl+C) gave every collector data in all but the first 1–2 seconds, with no gaps.
+
+5-minute soak (Calculator, launched by the tool, nobody using it): graphics and battery covered
+296/300 s with no gaps; the tunnel and DTX connection stayed up the whole time. Calculator quit
+about 19 s in (and Settings was gone from the process list afterwards too), so app CPU/memory/
+network stopped there. That is correct behaviour, not a collection gap: the run now logs a warning
+when the app quits or comes back, `capture.json` lists `appNotRunning` intervals, and app-column
+coverage is judged only over seconds the app was running. Lesson for testers: keep the app in the
+foreground and the phone unlocked during a run.
+
+**M4 acceptance (5-minute manual session, Chrome, phone on USB):** 300/300 s with the app running;
+max gap 1 s in every column (sysmon 285/300 s, graphics 296, network 295, battery 300). The
+single empty seconds come from sysmontap's ~1.03 s period (two samples sometimes land in one
+second), the same pattern as BrowserStack's ~1.1 s sampling. Figures were plausible: CPU 10.8 %
+avg per-core (max 100), footprint 187 MiB avg / 233 max (+50 %), 17.3 MB down, 101.6 MB disk read
+/ 75.6 MB written, FPS 36.2 active vs 23.8 with idle (195 active / 101 idle s), 28.6 → 30.3 °C.
+Battery consumption: not measured (charging over USB).
+
 ## 2026-12-11 · M3 preparation (macOS host)
 
 **Setup:** iPhone 14 Plus (iPhone14,8), iOS 27.2.1 (24B156), USB, macOS host with Xcode installed,

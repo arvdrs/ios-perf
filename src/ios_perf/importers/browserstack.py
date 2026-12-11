@@ -27,6 +27,7 @@ from typing import Any
 import pandas as pd
 
 from ios_perf.analysis.aggregate import clean, percentile, summarize
+from ios_perf.analysis.binning import rule
 from ios_perf.analysis.frames import split_active
 from ios_perf.analysis.memory import DEFAULT_WINDOW_S, growth
 from ios_perf.analysis.network import (
@@ -108,12 +109,6 @@ SERIES_MAP: dict[str, dict[str, str | tuple[str, str]]] = {
     "Application Battery": {"battery_mah": "batterymAh"},
     "Thermal": {"temp_c": "temperatureCelsius"},
 }
-
-#: Per-second binning: counters are summed, cumulative values keep the last, levels are averaged.
-SUM_COLUMNS = frozenset(
-    {"disk_read_kb", "disk_write_kb", "frames", "slow_frames", "net_rx_kb", "net_tx_kb"}
-)
-LAST_COLUMNS = frozenset({"ctx_switches", "battery_mah"})
 
 
 class BrowserStackImportError(ValueError):
@@ -325,11 +320,6 @@ def _thresholds(embed: Mapping[str, Any]) -> dict[str, Threshold]:
 # --------------------------------------------------------------------------- timeseries
 
 
-def _sum_keep_missing(s: pd.Series) -> float:
-    """Sum of a bin; an all-missing bin stays missing instead of summing to 0."""
-    return float(s.sum(min_count=1))
-
-
 def build_timeseries(embed: Mapping[str, Any], start: datetime | None) -> pd.DataFrame:
     """Bin every BrowserStack series to 1 s rows (``ts`` is ms since session start)."""
     frames: list[pd.DataFrame] = []
@@ -345,10 +335,7 @@ def build_timeseries(embed: Mapping[str, Any], start: datetime | None) -> pd.Dat
         if not rows:
             continue
         df = pd.DataFrame(rows)
-        rules: dict[str, Any] = {
-            c: _sum_keep_missing if c in SUM_COLUMNS else "last" if c in LAST_COLUMNS else "mean"
-            for c in columns
-        }
+        rules: dict[str, Any] = {c: rule(c) for c in columns}
         grouped = df.groupby("elapsed_s").agg(rules)
         frames.append(grouped)
     if not frames:
