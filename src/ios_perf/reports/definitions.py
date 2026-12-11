@@ -5,10 +5,15 @@ from __future__ import annotations
 METRIC_DEFINITIONS: tuple[tuple[str, str], ...] = (
     (
         "Cold start",
-        "App fully terminated → launch command → first meaningful frame (the screen stops "
-        "being blank or splash-identical). p50 / p90 over N launches.",
+        "App fully terminated (closed by the tool) → launched → first frame the app presents, as "
+        "measured by iOS itself (app-launch signposts, on the device's clock). p50 / p90 over N "
+        "launches. Apple calls this a warm launch; its cold launch is the first after a reboot.",
     ),
-    ("Warm start", "App in background → brought to the foreground → first frame."),
+    (
+        "Warm start",
+        "App in the background (the tool opens another app) → brought back to the foreground → "
+        "first frame, measured by iOS's activation signpost. Apple calls this a resume.",
+    ),
     (
         "CPU %",
         "App process CPU from sysmontap. The normalization is stated with the value: per-core "

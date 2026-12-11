@@ -8,16 +8,23 @@ Collectors open their data channels through these helpers so pymobiledevice3 nam
 * Graphics yields one sample per ~1.015 s (first one skipped: it does not cover a full second).
 * NetworkStatistics (Xcode's network gauge) gives cumulative per-PID rx/tx bytes.
 * DiagnosticsService answers a battery read in ~30 ms over the tunnel.
+* ActivityTraceTap accepts an os_log predicate in its config, applied on the device: filtered to
+  the app-launch subsystem it sends ~100 rows per launch instead of ~3000 log rows per second.
 """
 
 from __future__ import annotations
 
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any
 
 from pymobiledevice3.services.diagnostics import DiagnosticsService
+from pymobiledevice3.services.dvt.instruments.activity_trace_tap import (
+    ActivityTraceTap,
+    decode_message_format,
+)
 from pymobiledevice3.services.dvt.instruments.device_info import DeviceInfo
 from pymobiledevice3.services.dvt.instruments.dvt_provider import DvtProvider
 from pymobiledevice3.services.dvt.instruments.graphics import Graphics
@@ -27,7 +34,9 @@ from pymobiledevice3.services.dvt.instruments.sysmontap import Sysmontap
 from pymobiledevice3.services.installation_proxy import InstallationProxyService
 
 from ios_perf.device.connection import translate
-from ios_perf.device.types import ErrorKind
+from ios_perf.device.types import ErrorKind, LaunchSignpost
+
+log = logging.getLogger(__name__)
 
 #: iOS on arm64 uses 16 KiB VM pages (sysmontap memory counts are in pages).
 PAGE_SIZE_BYTES = 16384
@@ -150,3 +159,67 @@ async def app_info(lockdown: Any, bundle_id: str) -> AppInfo | None:
         executable=app.get("CFBundleExecutable"),
         installed_mb=size,
     )
+
+
+#: iOS's own launch measurement signposts (what Xcode's launch metrics are built on).
+LAUNCH_SUBSYSTEM = "com.apple.app_launch_measurement"
+LAUNCH_CATEGORY = "ApplicationLaunch"
+_LAUNCH_PREDICATE = f'subsystem == "{LAUNCH_SUBSYSTEM}" AND category == "{LAUNCH_CATEGORY}"'
+
+
+def _signpost(row: Any) -> LaunchSignpost | None:
+    event = getattr(row, "event_type", None)
+    when = getattr(row, "device_time", None)
+    name = getattr(row, "name", None)
+    if not event or when is None or not isinstance(name, str):
+        return None
+    if getattr(row, "subsystem", None) != LAUNCH_SUBSYSTEM:
+        return None
+    ident = getattr(row, "identifier", b"")
+    try:
+        text = decode_message_format(
+            getattr(row, "message", None), getattr(row, "format_string", None)
+        )
+    except Exception:  # an undecodable message must not lose the timing
+        text = ""
+    return LaunchSignpost(
+        name=name,
+        event=str(event),
+        identifier=ident.hex() if isinstance(ident, bytes) else str(ident),
+        process=int(getattr(row, "process", 0) or 0),
+        t=when.timestamp(),
+        text=str(text),
+    )
+
+
+@asynccontextmanager
+async def launch_signposts(dvt_conn: Any) -> AsyncIterator[AsyncIterator[LaunchSignpost]]:
+    """Stream iOS's app-launch signposts (filtered on the device)."""
+    try:
+        tap = ActivityTraceTap(dvt_conn)
+        tap._config["predicate"] = _LAUNCH_PREDICATE  # verified with 11.75.0: config sent as-is
+        await tap.__aenter__()  # type: ignore[no-untyped-call]
+    except Exception as exc:
+        raise translate(exc, ErrorKind.SERVICE) from exc
+
+    async def rows() -> AsyncIterator[LaunchSignpost]:
+        async for row in tap:
+            sp = _signpost(row)
+            if sp is not None:
+                yield sp
+
+    try:
+        yield rows()
+    finally:
+        try:
+            await tap.__aexit__(None, None, None)
+        except Exception:
+            log.debug("closing the launch signpost tap failed", exc_info=True)
+
+
+async def kill_pid(dvt_conn: Any, pid: int) -> None:
+    try:
+        async with ProcessControl(dvt_conn) as pc:
+            await pc.kill(pid)
+    except Exception as exc:
+        raise translate(exc, ErrorKind.SERVICE) from exc

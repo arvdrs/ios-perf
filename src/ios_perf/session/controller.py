@@ -1,4 +1,7 @@
-"""Run lifecycle: record → mark steps → stop → write the result package (CLAUDE.md section 6).
+"""Run lifecycle: launch timing → record → mark steps → stop → write the result package.
+
+Launch timing (N cold + N warm launches, `app.launch`) runs before recording starts, so the
+scenario's timeseries, memory growth and steps do not include the tool's own launches.
 
 Steps can be marked three ways while recording:
 
@@ -21,6 +24,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, TextIO
 
+from ios_perf.app.launch import DEFAULT_BACKGROUND_APP
 from ios_perf.model import Threshold
 from ios_perf.session import control
 from ios_perf.session.capture import Capture, CaptureOptions, record
@@ -37,6 +41,9 @@ class RunOptions:
     udid: str | None = None
     duration_s: float | None = None
     launch: bool = True
+    #: Cold and warm launches to time before recording; 0 skips launch timing.
+    launches: int = 0
+    background_app: str = DEFAULT_BACKGROUND_APP
     journey: Journey | None = None
     out: Path | None = None
     results_dir: Path = Path("results")
@@ -223,7 +230,12 @@ class RunSession:
                 loop.add_signal_handler(sig, first_signal)
         o = self.options
         capture_options = CaptureOptions(
-            bundle_id=o.bundle_id, udid=o.udid, duration_s=o.duration_s, launch=o.launch
+            bundle_id=o.bundle_id,
+            udid=o.udid,
+            duration_s=o.duration_s,
+            launch=o.launch,
+            launches=o.launches,
+            background_app=o.background_app,
         )
         try:
             return await record(capture_options, self.stop, self._out_dir_for, self._on_ready)

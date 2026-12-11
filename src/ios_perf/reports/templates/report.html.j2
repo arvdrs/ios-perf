@@ -259,7 +259,7 @@ dl.defs dd { margin: 0; color: var(--ink-2); }
         <td class="n">{{ s.samplesMs | length }}</td>
         <td class="n">{{ s.p50 | num(0, "ms") | nm }}</td>
         <td class="n">{{ s.p90 | num(0, "ms") | nm }}</td>
-        <td>{% if s.samplesMs %}{{ s.samplesMs | map("int") | join(", ") }}{% else %}<span class="nm">Not measured</span>{% endif %}</td>
+        <td>{% if s.samplesMs %}{{ s.samplesMs | map("round") | map("int") | join(", ") }}{% else %}<span class="nm">Not measured</span>{% endif %}</td>
         <td>{% if label == "Cold start" %}{{ status(launch_status) }}{% elif s.p50 is none %}{{ status("not_measured") }}{% else %}<span class="muted">No limit</span>{% endif %}</td>
       </tr>
     {% endfor %}

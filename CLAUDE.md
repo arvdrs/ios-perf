@@ -59,7 +59,7 @@ to them with **pymobiledevice3** (open source, works on macOS, Linux and Windows
 | API calls, response times, HAR | **mitmproxy** on the host; iPhone Wi-Fi proxy + trusted CA | Needs a build without certificate pinning |
 | Battery mAh, capacity, current, voltage, temperature | Diagnostics service, battery registry | Phone must **not** be charging during a run |
 | App size | Installation proxy (static + dynamic disk usage) | |
-| Launch / kill app, cold / warm launch time | DVT process control + screen-change detection + syslog | Repeat 3 to 5 times |
+| Launch / kill app, cold / warm launch time | DVT process control + iOS's own launch signposts (`com.apple.app_launch_measurement`, via the DVT activity-trace tap, filtered on the device) | Repeat 3 to 5 times (default 5) |
 | Video | Screenshot service, frames joined with ffmpeg | Expect a few to ~10 fps; measure and record actual fps |
 | Device logs | syslog / os_trace service | Filter to the app process |
 | Crash reports | Crash report copy service | Pull new reports after the run |
@@ -120,7 +120,7 @@ ios-perf-tool/
 │   │   ├── info.py            # device identity, battery state
 │   │   └── instruments.py     # Instruments channels, app lookup/launch, app info + size
 │   ├── app/
-│   │   └── launch.py          # launch/kill, cold & warm launch timing
+│   │   └── launch.py          # cold & warm launch timing from launch signposts (device calls behind LaunchOps)
 │   ├── collectors/            # asyncio tasks on one shared tunnel; pure parser + async loop each
 │   │   ├── base.py
 │   │   ├── sysmon.py          # cpu, threads, ctx switches, memory, disk, device memory
@@ -173,7 +173,7 @@ Rule: **only `src/ios_perf/device/` and `src/ios_perf/app/` and `collectors/` im
 
 ```bash
 ios-perf doctor                                   # device found? paired? dev mode? DDI? tunnel? battery not charging?
-ios-perf run --app <bundle_id> --name "<run name>" [--launches 5] [--journey journeys/x.yaml] [--no-har]
+ios-perf run --app <bundle_id> --name "<run name>" [--launches 5] [--background-app <id>] [--journey journeys/x.yaml] [--no-har]
 ios-perf step <step_name>                          # mark the start of a step (works from another terminal)
 ios-perf stop                                      # end run, pull logs/crashes, build result package
 ios-perf report <results_dir>                      # rebuild report from saved data
@@ -191,8 +191,10 @@ steps: [login, dashboard_load, portfolio_view, fund_details, transactions_scroll
 
 Run lifecycle:
 1. Health check (fail fast with a clear message).
-2. Start syslog, video, HAR proxy, collectors.
-3. Launch timing: N cold launches, then N warm launches (tool kills/launches the app itself).
+2. Launch timing: N cold launches, then N warm launches (tool kills/launches the app itself;
+   `--launches 0` skips it). **Decided 2026-12-11:** this runs *before* the collectors start, so the
+   timeseries, memory growth and steps cover only the scenario, not the tool's own launches.
+3. Start syslog, video, HAR proxy, collectors.
 4. Leave the app open → tester performs the scenario, marking steps.
 5. `stop` → stop everything, pull crash reports, compute analysis, write the result package.
 
@@ -294,8 +296,8 @@ compared with the same code (`importers/browserstack.py` maps their JSON into th
 
 | Metric | Definition |
 |---|---|
-| Cold start | App fully terminated → launch command → first meaningful frame (screen stops being blank/splash-identical). Report p50/p90 over N runs. |
-| Warm start | App in background → brought to foreground → first frame. |
+| Cold start | App fully terminated (killed by the tool) → launch → first frame the app presents. Measured by iOS's own `ApplicationFirstFramePresentation` signpost (Begin when SpringBoard handles the launch request, End in the app at its first frame), on the device's clock. p50/p90 over N runs. Apple calls this a "warm launch"; Apple's "cold" is the first launch after a reboot, which the tool does not do. |
+| Warm start | App in background (the tool opens `--background-app`, Settings by default) → brought to foreground → first frame: `ApplicationActivationFirstFramePresentation` with `ActivationFlag=0` (Apple: "resume"). A launch where iOS had ended the app in the background is not counted. |
 | CPU % | App process CPU from sysmontap. **Label normalization explicitly** (per-core can exceed 100 %; all-cores divides by core count). BrowserStack appears to use all-cores; confirm during validation. |
 | Memory | physFootprint (MB). Also report breakdown. |
 | Active second | A second in which the screen rendered at least 1 frame per second (fps ≥ 1), or a screenshot diff. A sample with fps < 1 but a stray frame (counter covering several seconds) is idle. |
@@ -413,7 +415,7 @@ Must open offline in any browser. Must render the BrowserStack fixture via the i
 | M3 | `doctor`: device discovery, pairing, developer mode, DDI, tunnel, charging check | Yes | Clear pass/fail per check on macOS and Linux — **macOS done 2026-12-11** (iPhone 14 Plus, iOS 27.2.1); Linux check pending |
 | M4 | Collectors: sysmon, graphics, network, battery → `timeseries.csv` | Yes | 1 Hz samples for a 5-minute manual session, no gaps > 2 s — **done 2026-12-11 on macOS** (5-min Chrome session, max gap 1 s); Linux check pending |
 | M5 | Session flow: run / step / stop; per-step tagging | Yes | Steps appear in result.json and report — **done 2026-12-11 on macOS** (live Settings run, steps marked from another process) |
-| M6 | Launch timing (cold/warm) | Yes | 5 cold + 5 warm values, p50/p90 |
+| M6 | Launch timing (cold/warm) | Yes | 5 cold + 5 warm values, p50/p90 — **done 2026-12-11 on macOS** (Calculator and Chrome, 10/10 launches each) |
 | M7 | HAR proxy, video, syslog, crash logs | Yes | All artifacts present and linked in report |
 | M8 | Linux install script + systemd tunnel + full Linux run | Yes | Fresh Ubuntu machine → `install_linux.sh` → full run works |
 | M9 | Validation: parallel run vs BrowserStack (+ optional Instruments plugin on Mac) | Yes | Comparison doc; targets: CPU/mem/FPS ±5 %, launch ±100 ms vs Instruments |

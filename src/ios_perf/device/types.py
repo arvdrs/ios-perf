@@ -109,3 +109,20 @@ class DeviceProbe(Protocol):
     async def mount_ddi(self, udid: str, ios_version: str | None) -> None: ...
 
     async def battery(self, udid: str) -> BatteryState: ...
+
+
+@dataclass(frozen=True)
+class LaunchSignpost:
+    """One row of iOS's own app-launch signposts (subsystem ``com.apple.app_launch_measurement``).
+
+    `t` is the device's clock in seconds (only differences between signposts are meaningful);
+    `identifier` pairs a Begin with its End; `process` is the PID that emitted the row (SpringBoard
+    for Begin, the app for End); `text` is the decoded signpost message (e.g. ``ActivationFlag=0``).
+    """
+
+    name: str
+    event: str  # "Begin", "End" or "Event"
+    identifier: str
+    process: int
+    t: float
+    text: str = ""

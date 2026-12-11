@@ -142,3 +142,30 @@ fake adapter so CI needs no device.
 Open questions for M3/M4:
 * Wi-Fi vs USB for runs (battery validity, point 3).
 * Whether `doctor --mount-ddi` should exist at all if iOS 27 never needs it (keep it for iOS 17–26).
+
+## M6: launch timing (2026-12-11, iOS 27.2.1)
+
+* **Source: iOS's own launch signposts.** SpringBoard and the app emit signposts in subsystem
+  `com.apple.app_launch_measurement`, category `ApplicationLaunch` (the data behind Xcode's launch
+  metrics). The DVT activity-trace tap (`ActivityTraceTap`) streams them. Its config takes an
+  os_log predicate that the device applies: with
+  `subsystem == "com.apple.app_launch_measurement" AND category == "ApplicationLaunch"` a launch
+  sends ~100 rows instead of the ~3000 log rows per second of the unfiltered stream.
+* Cold launch (app killed): SpringBoard (pid 37) sends `Begin` for `ApplicationFirstFramePresentation`,
+  `…Responsive`, `ApplicationLaunchExtendedResponsive` and the `ApplicationActivation…` pair, all with
+  one identifier; the app's process sends the `End`s, the activation one with `ActivationFlag=2`.
+  Begin rows can arrive twice, and stray Begins with other identifiers never end: match by
+  identifier + the app's PID.
+* Warm launch (app in the background, brought back): only `ApplicationActivationFirstFramePresentation`
+  ends, with `ActivationFlag=0`; the `ApplicationFirstFramePresentation` Begin never ends.
+* Both ends are on the device clock (`device_time`), so the value does not depend on the
+  host ↔ device clock offset (35–76 ms here). The ~20 ms from our launch command to SpringBoard's
+  Begin is not part of the value.
+* `dyld_metrics` (spawn → main timing) needs a debuggable (development-signed) app: not usable
+  for client builds.
+* Sending an app to the background without WDA: open another app (`ProcessControl.launch`).
+  Switching took 50–90 ms per call; one launch of Settings once took ~29 s to return
+  (SpringBoard "will wait 10.00s for app availability"), so every launch call has a timeout.
+* Results (5 + 5, `ios-perf run --launches 5`): Calculator cold 252–262 ms, warm 104–114 ms;
+  Chrome cold 136–229 ms (first launch slowest), warm 58–75 ms. The first, unfiltered probe saw
+  Calculator cold at 320–391 ms (first launch after a long idle period).

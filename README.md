@@ -9,7 +9,8 @@ full design, constraints and milestones.
 M1–M2 done: result model, BrowserStack importer, analysis engine, `report.html`, `summary.docx`.
 M3 `doctor` and M4 collectors (`ios-perf run`) work on macOS against a real iPhone (iOS 27);
 a 5-minute manual session passed (max gap 1 s); the Linux check is pending. M5 steps
-(`ios-perf step` / `ios-perf stop`, journeys) work; launch timing (M6) is next.
+(`ios-perf step` / `ios-perf stop`, journeys) and M6 launch timing work; HAR, video and logs (M7)
+are next.
 
 ## Development
 
@@ -42,7 +43,12 @@ ios-perf run --app com.example.app --name smoke --duration 300  # stop after 5 m
 The app is launched if it is not running (`--no-launch` to require it open). Results go to
 `results/<app>_<name>_<YYYY-MM-DD_HHMM>/`: `timeseries.csv` (1 row per second, flushed every
 15 s), `result.json`, `capture.json` (what each collector captured, gaps, errors), `report.html`
-and `summary.docx`. Launch timing, HAR, video and logs come in M6–M7.
+and `summary.docx`. HAR, video and logs come in M7.
+
+Before recording, the tool times **5 cold and 5 warm launches** (`--launches N`, `0` to skip):
+it closes the app and reopens it (cold), then sends it to the background by opening Settings
+(`--background-app`) and brings it back (warm). Leave the phone alone until "recording" shows.
+The times come from iOS's own launch measurement (first frame presented), not from screenshots.
 
 ### Steps
 

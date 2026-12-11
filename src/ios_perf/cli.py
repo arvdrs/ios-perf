@@ -201,6 +201,22 @@ def run_cmd(
     launch: Annotated[
         bool, typer.Option("--launch/--no-launch", help="Launch the app if it is not running.")
     ] = True,
+    launches: Annotated[
+        int,
+        typer.Option(
+            "--launches",
+            "-l",
+            min=0,
+            max=20,
+            help="Cold and warm launches to time before recording (0 skips launch timing).",
+        ),
+    ] = 5,
+    background_app: Annotated[
+        str,
+        typer.Option(
+            "--background-app", help="App opened to send the app to the background (warm launch)."
+        ),
+    ] = "com.apple.Preferences",
     report: Annotated[
         bool, typer.Option("--report/--no-report", help="Build report.html and summary.docx.")
     ] = True,
@@ -232,6 +248,8 @@ def run_cmd(
         udid=udid,
         duration_s=duration,
         launch=launch,
+        launches=launches,
+        background_app=background_app,
         journey=plan,
         out=out,
         results_dir=cfg.results_dir,

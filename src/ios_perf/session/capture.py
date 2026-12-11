@@ -21,6 +21,13 @@ from typing import Any
 import pandas as pd
 
 from ios_perf.analysis.binning import Record, bin_records
+from ios_perf.app.launch import (
+    DEFAULT_BACKGROUND_APP,
+    DeviceLaunchOps,
+    LaunchPlan,
+    LaunchResults,
+    time_launches,
+)
 from ios_perf.collectors.base import AppProcess, Collector, Values
 from ios_perf.collectors.battery import BatteryCollector
 from ios_perf.collectors.graphics import GraphicsCollector
@@ -57,6 +64,9 @@ class CaptureOptions:
     udid: str | None = None
     duration_s: float | None = None
     launch: bool = True
+    #: Cold and warm launches to time before recording (M6); 0 skips launch timing.
+    launches: int = 0
+    background_app: str = DEFAULT_BACKGROUND_APP
 
 
 @dataclass
@@ -84,6 +94,8 @@ class Capture:
     steps: StepTimeline = field(default_factory=lambda: StepTimeline(lambda: 0.0))
     #: Expected step names from a journey file, if one was given.
     journey_steps: list[str] = field(default_factory=list)
+    #: Launch timing done before recording, if any.
+    launches: LaunchResults | None = None
 
     @property
     def start_ms(self) -> int:
@@ -189,8 +201,28 @@ async def record(
         connection.developer_provider(udid, ios) as provider,
         instruments.dvt(provider) as dvt_conn,
     ):
+        launch_results: LaunchResults | None = None
+        if options.launches > 0:
+            log.info(
+                "timing %d cold + %d warm launches of %s (the tool closes and reopens it; "
+                "leave the phone alone until recording starts)",
+                options.launches,
+                options.launches,
+                app.name or app.bundle_id,
+            )
+            plan = LaunchPlan(
+                cold=options.launches,
+                warm=options.launches,
+                background_app=options.background_app,
+            )
+            try:
+                launch_results = await time_launches(
+                    DeviceLaunchOps(dvt_conn), app.bundle_id, plan, stop
+                )
+            except DeviceError as exc:
+                log.error("launch timing failed: %s (recording continues without it)", exc)
         pid = await _with_timeout(instruments.pid_for_bundle(dvt_conn, app.bundle_id), "app lookup")
-        launched = False
+        launched = options.launches > 0
         if pid is None:
             if not options.launch:
                 raise CaptureError(
@@ -214,6 +246,7 @@ async def record(
             start_mono=start_mono,
             app_running_at_start=pid is not None,
             steps=StepTimeline(lambda: time.monotonic() - start_mono),
+            launches=launch_results,
         )
         out_dir = out_dir_for(state, app, capture.start)
         out_dir.mkdir(parents=True, exist_ok=True)

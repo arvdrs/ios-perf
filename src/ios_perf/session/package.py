@@ -15,6 +15,7 @@ import pandas as pd
 from ios_perf.analysis.aggregate import report_from_timeseries, step_metrics
 from ios_perf.analysis.binning import coverage
 from ios_perf.analysis.thresholds import evaluate
+from ios_perf.app.launch import LaunchKind
 from ios_perf.config import default_thresholds
 from ios_perf.model import (
     Artifacts,
@@ -60,6 +61,9 @@ def build_result(
 ) -> Result:
     report = report_from_timeseries(df, memory_window_s)
     report.app_size.installedMb = capture.app.installed_mb
+    if capture.launches is not None:
+        report.app_startup_time.cold = capture.launches.series(LaunchKind.COLD)
+        report.app_startup_time.warm = capture.launches.series(LaunchKind.WARM)
     report.cpu.normalization = "per-core"  # sysmontap cpuUsage: 100 = one core fully busy
     first, last = capture.battery_first, capture.battery_last
     if first is not None:
@@ -102,7 +106,7 @@ def build_result(
         ),
         report=report,
         availability=Availability(
-            startup=False,
+            startup=bool(report.app_startup_time.cold.samplesMs),
             frames=has.get("fps", False),
             network=has.get("net_rx_kb", False),
             har=False,
@@ -179,6 +183,7 @@ def capture_summary(capture: Capture, df: pd.DataFrame) -> dict[str, object]:
         "launchedApp": capture.launched_app,
         "chargingSeen": capture.charging_seen,
         "steps": [{"name": m.name, "startS": m.t} for m in capture.steps.marks],
+        "launches": capture.launches.summary() if capture.launches is not None else None,
         "journeyMissing": [
             n for n in capture.journey_steps if n not in {m.name for m in capture.steps.marks}
         ],
