@@ -11,7 +11,6 @@ Read-only by default. Two opt-in flags change device state: `pair` (shows the Tr
 from __future__ import annotations
 
 import asyncio
-import shutil
 import sys
 from collections.abc import Awaitable, Callable
 from dataclasses import asdict, dataclass, field
@@ -28,6 +27,7 @@ from ios_perf.device.types import (
     LockdownState,
     MountedImages,
 )
+from ios_perf.tools import find_tool
 
 T = TypeVar("T")
 
@@ -93,7 +93,7 @@ class DoctorOptions:
     pair: bool = False
     mount_ddi: bool = False
     platform: str = sys.platform
-    which: Callable[[str], str | None] = shutil.which
+    which: Callable[[str], str | None] = find_tool
 
 
 async def _call(awaitable: Awaitable[T], timeout: float, what: str) -> T:
@@ -476,13 +476,17 @@ class Doctor:
                 "ffmpeg",
                 "ffmpeg (video)",
                 "needed to build video.mp4",
-                "sudo apt install ffmpeg" if linux else "brew install ffmpeg",
+                (
+                    "pip install imageio-ffmpeg (no sudo) or sudo apt install ffmpeg"
+                    if linux
+                    else "brew install ffmpeg"
+                ),
             ),
             (
                 "mitmdump",
                 "mitmproxy (API calls)",
                 "needed to capture API calls (network.har)",
-                "pipx install mitmproxy",
+                "pip install mitmproxy into the tool's environment (no sudo)",
             ),
         ]
         for exe, title, need, install in tools:

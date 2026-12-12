@@ -21,6 +21,25 @@ python3.12 -m venv .venv
 .venv/bin/pytest -m device        # needs a trusted iPhone with Developer Mode on
 ```
 
+## Linux setup (no sudo)
+
+The only system piece is **usbmuxd** (the USB service for iPhones). Ubuntu desktop ships it;
+check with `ls -l /var/run/usbmuxd` (a socket, `srw-rw-rw-`). If it is missing, an admin runs
+`apt install usbmuxd` once. Everything else installs into your home folder:
+
+```bash
+curl -LsSf https://astral.sh/uv/install.sh | sh        # uv, into ~/.local/bin
+git clone ios-perf.bundle ios-perf && cd ios-perf      # or clone from your git server
+uv venv                                                 # uses the system Python if >= 3.11
+uv pip install -e ".[tools]"                            # + ffmpeg and mitmproxy as pip packages
+.venv/bin/ios-perf doctor --pair                        # tap Trust on the iPhone the first time
+```
+
+The `tools` extra puts ffmpeg (from `imageio-ffmpeg`) and `mitmdump` inside the tool's own
+environment, so no `apt` is needed; the tool finds them even when the environment is not
+activated. No root tunnel service is needed either (the iOS 17+ tunnel runs in-process).
+All dependencies install as prebuilt wheels on Python 3.12–3.14 (x86_64), so no compiler is needed.
+
 ## Check the iPhone
 
 ```bash

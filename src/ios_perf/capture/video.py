@@ -16,12 +16,13 @@ import contextlib
 import heapq
 import logging
 import math
-import shutil
 import time
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+from ios_perf.tools import find_ffmpeg
 
 log = logging.getLogger(__name__)
 
@@ -38,7 +39,7 @@ Shot = Callable[[], Awaitable[bytes]]
 
 
 def ffmpeg_path() -> str | None:
-    return shutil.which("ffmpeg")
+    return find_ffmpeg()
 
 
 def ffmpeg_command(

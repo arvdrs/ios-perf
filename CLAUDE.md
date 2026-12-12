@@ -91,7 +91,7 @@ changes are contained in one place.
 | Packaging | `pyproject.toml`, installable with `pipx` |
 | Device access | pymobiledevice3 (pinned) |
 | Network capture | mitmproxy (run as a subprocess / addon that writes HAR) |
-| Video | ffmpeg (subprocess) |
+| Video | ffmpeg (subprocess; from PATH, `IOS_PERF_FFMPEG`, or the `imageio-ffmpeg` pip package) |
 | Data | pandas, numpy |
 | CLI | Typer |
 | Report | Jinja2 template → single self-contained `report.html` with Chart.js inlined (no CDN at view time) |
@@ -113,6 +113,7 @@ ios-perf-tool/
 │   ├── cli.py                 # Typer app: doctor, run, step, stop, report, compare
 │   ├── doctor.py              # doctor check engine over a DeviceProbe (no pymobiledevice3 import)
 │   ├── config.py              # thresholds, sample rates, paths (YAML + env overrides)
+│   ├── tools.py               # finds ffmpeg / mitmdump: env var, PATH, pip packages (no root)
 │   ├── device/                # adapter over pymobiledevice3 (ONLY place that imports it)
 │   │   ├── types.py           # plain types + DeviceProbe protocol (no pymobiledevice3 import)
 │   │   ├── connection.py      # discover, lockdown, no-root tunnel, exception translation
@@ -163,9 +164,9 @@ ios-perf-tool/
 │   ├── unit/
 │   └── device/                             # needs a real iPhone; skipped in CI
 └── install/
-    ├── install_linux.sh       # apt deps (usbmuxd, ffmpeg), pipx install, udev rules
-    └── tunneld.service        # systemd unit for the iOS 17+ tunnel
+    └── install_linux.sh       # M8: no-sudo install (uv + pip `tools` extra); checks usbmuxd
 ```
+(No `tunneld.service`: the iOS 17+ tunnel runs in-process without root, see section 3.)
 
 Rule: **only `src/ios_perf/device/` and `src/ios_perf/app/` and `collectors/` import pymobiledevice3**, always through `device/` helpers where possible.
 
@@ -419,7 +420,7 @@ Must open offline in any browser. Must render the BrowserStack fixture via the i
 | M5 | Session flow: run / step / stop; per-step tagging | Yes | Steps appear in result.json and report — **done 2026-12-11 on macOS** (live Settings run, steps marked from another process) |
 | M6 | Launch timing (cold/warm) | Yes | 5 cold + 5 warm values, p50/p90 — **done 2026-12-11 on macOS** (Calculator and Chrome, 10/10 launches each) |
 | M7 | HAR proxy, video, syslog, crash logs | Yes | All artifacts present and linked in report — **done 2026-12-11 on macOS** (Chrome via the iPhone's Wi-Fi proxy: 352 requests in the HAR and report) |
-| M8 | Linux install script + systemd tunnel + full Linux run | Yes | Fresh Ubuntu machine → `install_linux.sh` → full run works |
+| M8 | Linux install script + full Linux run | Yes | Fresh Ubuntu machine → `install_linux.sh` → full run works. **Decided 2026-12-12:** testers may have **no sudo**, so the install is user-level: `uv` + `pip install -e ".[tools]"` (ffmpeg via `imageio-ffmpeg`, mitmproxy via pip; `tools.py` finds both). **usbmuxd** is the only system package (preinstalled on Ubuntu desktop; an admin installs it once otherwise). No systemd tunnel unit. Test machine: Ubuntu 26.04.1, x86_64, Python 3.14.4, usbmuxd running, no sudo. All deps are prebuilt wheels on 3.12–3.14; unit tests pass on 3.14; on ≥ 3.13 pymobiledevice3 uses Python's own TLS-PSK instead of `sslpsk-pmd3` (not yet tried against the iPhone) |
 | M9 | Validation: parallel run vs BrowserStack (+ optional Instruments plugin on Mac) | Yes | Comparison doc; targets: CPU/mem/FPS ±5 %, launch ±100 ms vs Instruments |
 
 ---

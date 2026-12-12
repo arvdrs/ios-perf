@@ -17,15 +17,15 @@ import asyncio
 import contextlib
 import json
 import logging
-import os
 import re
-import shutil
 import signal
 import socket
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+
+from ios_perf.tools import find_mitmdump
 
 log = logging.getLogger(__name__)
 
@@ -36,7 +36,6 @@ DEFAULT_PORT = 8080
 START_TIMEOUT_S = 15
 STOP_TIMEOUT_S = 60
 REDACTED = "[redacted]"
-MITMDUMP_ENV = "IOS_PERF_MITMDUMP"
 
 #: Header / parameter names whose values are always redacted.
 _SECRET_NAMES = frozenset(
@@ -183,7 +182,7 @@ def sanitize_har(har: dict[str, Any]) -> dict[str, Any]:
 
 
 def mitmdump_path() -> str | None:
-    return os.environ.get(MITMDUMP_ENV) or shutil.which("mitmdump")
+    return find_mitmdump()
 
 
 def lan_address() -> str | None:

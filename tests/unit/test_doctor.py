@@ -351,7 +351,7 @@ def test_render_text_and_json() -> None:
     text = render_text(report)
     assert text.splitlines()[0] == "ios-perf doctor · Test iPhone (iPhone14,8) · iOS 27.2.1"
     assert "WARN  Not charging" in text
-    assert "→ `sudo apt install ffmpeg`" in text
+    assert "→ `pip install imageio-ffmpeg (no sudo) or sudo apt install ffmpeg`" in text
     assert text.endswith("Ready for a run.")
     data = report.to_dict()
     assert data["ok"] is True

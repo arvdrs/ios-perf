@@ -22,6 +22,11 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# External programs as pip packages, for machines without root (ios_perf/tools.py finds them).
+tools = [
+  "imageio-ffmpeg>=0.5",
+  "mitmproxy>=12",
+]
 dev = [
   "pytest>=8",
   "ruff>=0.6",
