@@ -8,9 +8,10 @@ full design, constraints and milestones.
 
 M1–M2 done: result model, BrowserStack importer, analysis engine, `report.html`, `summary.docx`.
 M3 `doctor` and M4 collectors (`ios-perf run`) work on macOS against a real iPhone (iOS 27);
-a 5-minute manual session passed (max gap 1 s); the Linux check is pending. M5 steps
+a 5-minute manual session passed (max gap 1 s). M5 steps
 (`ios-perf step` / `ios-perf stop`, journeys), M6 launch timing and M7 artifacts (device log,
-video, crash reports, HAR) work; M8 Linux install is next.
+video, crash reports, HAR) work. M8: doctor, device tests and a full run work on Ubuntu without
+sudo (`install/install_linux.sh`; see `docs/linux_notes.md`); HAR on Linux is not yet tried.
 
 ## Development
 
@@ -26,6 +27,13 @@ python3.12 -m venv .venv
 The only system piece is **usbmuxd** (the USB service for iPhones). Ubuntu desktop ships it;
 check with `ls -l /var/run/usbmuxd` (a socket, `srw-rw-rw-`). If it is missing, an admin runs
 `apt install usbmuxd` once. Everything else installs into your home folder:
+
+```bash
+install/install_linux.sh          # checks usbmuxd, installs uv + venv + tools, runs doctor
+install/install_linux.sh --pair   # same, and shows Trust on the iPhone if it is not paired yet
+```
+
+Safe to run again. By hand, the same steps are:
 
 ```bash
 curl -LsSf https://astral.sh/uv/install.sh | sh        # uv, into ~/.local/bin
