@@ -45,6 +45,7 @@ from pymobiledevice3.services.dvt.instruments.core_profile_session_tap import (
 )
 from pymobiledevice3.services.dvt.instruments.device_info import DeviceInfo
 from pymobiledevice3.services.dvt.instruments.dvt_provider import DvtProvider
+from pymobiledevice3.services.dvt.instruments.energy_monitor import EnergyMonitor
 from pymobiledevice3.services.dvt.instruments.graphics import Graphics
 from pymobiledevice3.services.dvt.instruments.network_statistics import NetworkStatistics
 from pymobiledevice3.services.dvt.instruments.process_control import ProcessControl
@@ -97,6 +98,17 @@ async def network_statistics(
 ) -> AsyncIterator[AsyncIterator[dict[int, dict[str, Any]]]]:
     async with NetworkStatistics(dvt_conn, [pid], interval_ms=interval_ms) as ns:
         yield ns.__aiter__()
+
+
+@asynccontextmanager
+async def energy_gauge(dvt_conn: Any, pid: int) -> AsyncIterator[AsyncIterator[dict[Any, Any]]]:
+    """Xcode's Energy Impact gauge for one PID.
+
+    Each item is a fresh sample, taken when it is asked for: ``{pid: {"energy.cost": ..., ...}}``
+    (the PID key may come back as a string). The caller paces the iteration.
+    """
+    async with EnergyMonitor(dvt_conn, [pid]) as em:
+        yield em.__aiter__()
 
 
 @asynccontextmanager

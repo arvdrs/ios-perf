@@ -14,6 +14,7 @@ import pandas as pd
 from ios_perf.reports.context import fmt_clock, fmt_num
 
 if TYPE_CHECKING:
+    from ios_perf.model import Energy
     from ios_perf.reports.context import ReportContext
 
 #: Memory growth at or above this is called out as an issue.
@@ -242,6 +243,7 @@ def build(ctx: ReportContext) -> None:
         pct = f" ({fmt_num(bat.consumedPct)} % of capacity)" if bat.consumedPct is not None else ""
         est = ", estimated app share" if bat.appShareEstimated else ""
         b.append(f"Battery consumed: {fmt_num(bat.consumedMah)} mAh{pct}{est}.")
+    b.extend(energy_lines(rep.energy))
     if rep.network.rxKbTotal is not None:
         b.append(
             f"The app downloaded {fmt_num(rep.network.rxKbTotal)} KB and uploaded "
@@ -260,3 +262,21 @@ def build(ctx: ReportContext) -> None:
         )
 
     ctx.conclusion = conclusion
+
+
+def energy_lines(e: Energy) -> list[str]:
+    """Plain-language energy-impact sentence(s); empty when the gauge was not captured."""
+    if e.impact.avg is None:
+        return []
+    line = (
+        f"Energy impact (Xcode's per-app score, not mAh) averaged {fmt_num(e.impact.avg, 0)}, "
+        f"p90 {fmt_num(e.impact.p90, 0)}, peak {fmt_num(e.impact.max, 0)}."
+    )
+    whole = sum(e.breakdown.get(k, 0.0) for k in ("cpu", "gpu", "display", "network", "location"))
+    if whole > 0:
+        parts = sorted(
+            ((v, k) for k, v in e.breakdown.items() if k != "overhead" and v / whole >= 0.01),
+            reverse=True,
+        )
+        line += " Most of it: " + ", ".join(f"{k} {v / whole * 100:.0f} %" for v, k in parts) + "."
+    return [line]

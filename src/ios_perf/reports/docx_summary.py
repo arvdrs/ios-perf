@@ -14,6 +14,7 @@ from docx.document import Document as DocumentType
 from docx.shared import Pt
 
 from ios_perf.reports.context import ReportContext, fmt_clock, fmt_num
+from ios_perf.reports.narrative import energy_lines
 
 _STATUS_WORD = {
     "pass": "Pass",
@@ -144,7 +145,8 @@ def build_docx(ctx: ReportContext) -> DocumentType:
             [
                 f"Consumed: {fmt_num(rep.battery.consumedMah, 2, 'mAh')} "
                 f"({fmt_num(rep.battery.consumedPct, 2, '%')})"
-                + (" — estimated app share" if rep.battery.appShareEstimated else "")
+                + (" — estimated app share" if rep.battery.appShareEstimated else ""),
+                *energy_lines(rep.energy),
             ],
         ),
         (

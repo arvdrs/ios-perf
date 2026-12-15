@@ -64,6 +64,14 @@ METRIC_DEFINITIONS: tuple[tuple[str, str], ...] = (
         "The app's share is an estimate.",
     ),
     (
+        "Energy impact",
+        "Xcode's Energy Impact gauge for the app (the same per-app gauge Xcode shows): iOS's own "
+        "estimate of the energy the app costs each moment, split into CPU, GPU, display, "
+        "network (radio wake-ups count as overhead) and location. A unitless score, not mAh; "
+        "Apple publishes no conversion. It is an estimate per app, so it is valid while the phone "
+        "charges. Compare it between runs of the same app on the same phone.",
+    ),
+    (
         "Device memory",
         "Used = active + wired + compressed pages; free = the rest of physical memory (free, "
         "inactive and speculative pages, which iOS can reclaim).",

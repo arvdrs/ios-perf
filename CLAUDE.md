@@ -60,6 +60,7 @@ to them with **pymobiledevice3** (open source, works on macOS, Linux and Windows
 | Network up/down per app | DVT network monitor, per process | |
 | API calls, response times, HAR | **mitmproxy** (`mitmdump --set hardump`) on the host's LAN address, port 8080; iPhone Wi-Fi proxy + trusted CA | Needs a build without certificate pinning. Device-wide: includes iOS and other apps' traffic. `network.har` is sanitized before it is kept: credential headers, cookies, secret-named or token-like query values (also in Location/Referer) redacted, bodies removed. No requests → `har` not measured, with the reason from the proxy's connection log |
 | Battery mAh, capacity, current, voltage, temperature | Diagnostics service, battery registry | Phone must **not** be charging during a run |
+| Energy impact per app (CPU, GPU, display, network, location, overhead) | DVT Energy gauge (`com.apple.xcode.debug-gauge-data-providers.Energy`, Xcode's Energy Impact), per PID, polled 1/s | **Decided 2026-12-15** as the per-app power measure (BrowserStack's "Application Battery" mAh is an undisclosed estimate). A unitless score, **not mAh**; valid while charging. First sample of a gauge (age 0) is a warm-up and dropped |
 | App size | Installation proxy (static + dynamic disk usage) | |
 | Launch / kill app, cold / warm launch time | DVT process control + iOS's own launch signposts (`com.apple.app_launch_measurement`, via the DVT activity-trace tap, filtered on the device) | Repeat 3 to 5 times (default 5) |
 | Video | DVT screenshot (full PNG, ~0.8 s each) on 2 staggered channels → ffmpeg (libx264, 960 px high, 5 fps constant timeline) | ≈ 2.7–6 captured fps; each frame is held until the next, so video time = run time from `videoOffsetS`; actual fps in `capture.json` |
@@ -131,6 +132,7 @@ ios-perf-tool/
 │   │   ├── graphics.py        # fps, frames
 │   │   ├── frames.py          # slow_frames from per-frame times in the display kdebug trace
 │   │   ├── network.py         # per-process bytes
+│   │   ├── energy.py          # per-app Energy Impact score and its breakdown
 │   │   └── battery.py         # mAh, capacity, current, voltage, temperature
 │   ├── capture/
 │   │   ├── har_proxy.py       # mitmproxy control → network.har
@@ -220,6 +222,7 @@ dev_mem_used_mb, dev_mem_free_mb,
 disk_read_kb, disk_write_kb,
 fps, frames, slow_frames, frozen_frames, hangs, drag_s,
 net_rx_kb, net_tx_kb,
+energy, energy_cpu, energy_gpu, energy_display, energy_net, energy_location, energy_overhead,
 battery_mah, battery_pct, current_ma, voltage_mv, temp_c
 ```
 Missing values are empty, never 0 (0 means measured zero).
@@ -244,6 +247,9 @@ Missing values are empty, never 0 (0 means measured zero).
   a finger was moving on the screen. All three are filled (0 or more) while the frame trace runs.
   With no drag time, frozen frames and hangs are **not measured** (`Frames.dragSeconds` says why).
   Frozen frame % = frozen frames / all graphics `frames`.
+- `energy*` (our runs): Xcode's Energy Impact score for the app, a level per second (averaged when
+  binned, never summed). `energy` is the total; `energy_overhead` (radio wake-ups) is part of
+  `energy_net`. Unitless, not mAh.
 - Disk and network units are decimal: 1 KB = 1000 bytes, 1 MB = 1000 KB (BrowserStack's convention,
   so the copied thresholds keep their meaning).
 - Binning to 1 s: counters (disk, network, frames, slow_frames, frozen_frames, hangs, drag_s) are summed, levels averaged. A source
@@ -262,6 +268,8 @@ seconds, for comparison with BrowserStack), `Frames.frozenFramePct`, `Network` p
 M2 additions: `audits.warned` (above the warning level, below the error level; `failed` = above the
 error level; every threshold is in exactly one of passed / warned / failed / notMeasured) and
 `artifacts.videoOffsetS` (run second at which the video starts, for chart ↔ video sync; 0 by default).
+2026-12-15 additions: `Frames.dragSeconds`, `steps[].hangs`, `report.Energy` (`impact` stats + average
+`breakdown` per source), `steps[].energyAvg`, `availability.energy`.
 
 Keep **BrowserStack-compatible top-level keys** so old BrowserStack reports and our runs can be
 compared with the same code (`importers/browserstack.py` maps their JSON into this shape).
@@ -319,6 +327,7 @@ compared with the same code (`importers/browserstack.py` maps their JSON into th
 | Hang | UI frozen ≥ 2 s. Our runs: no new frame for ≥ 2 s while a finger moves (also a frozen frame). |
 | Memory growth | Mean footprint over the last 60 s vs the first 60 s of the scenario (exclude launch timing phase); window shrinks to a quarter of the series for short runs. |
 | Battery consumed | Δ mAh between start and end with phone unplugged; % of full capacity. App share is an estimate. |
+| Energy impact | Xcode's per-app Energy Impact gauge: iOS's estimate of the energy the app costs each second, split into CPU, GPU, display, network (radio wake-ups = overhead) and location. Unitless score, not mAh (Apple publishes no conversion); valid while charging. Compare between runs of the same app on the same phone. No threshold. |
 | Screen load time | From step marker to the screen becoming stable (no visual change for 1 s), minus the stability window. |
 
 If data for a metric is not available, put it in `audits.notMeasured` and show **"Not measured"**

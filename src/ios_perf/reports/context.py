@@ -36,6 +36,10 @@ CHART_COLUMNS: dict[str, str] = {
     "net_tx_kb": "netTx",
     "temp_c": "temp",
     "battery_mah": "battery",
+    "energy": "energy",
+    "energy_cpu": "energyCpu",
+    "energy_net": "energyNet",
+    "energy_display": "energyDisplay",
 }
 
 

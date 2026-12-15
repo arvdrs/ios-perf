@@ -30,6 +30,7 @@ from ios_perf.app.launch import (
 )
 from ios_perf.collectors.base import AppProcess, Collector, Values
 from ios_perf.collectors.battery import BatteryCollector
+from ios_perf.collectors.energy import EnergyCollector
 from ios_perf.collectors.frames import FrameTimingCollector
 from ios_perf.collectors.graphics import GraphicsCollector
 from ios_perf.collectors.network import NetworkCollector
@@ -310,6 +311,7 @@ async def record(
             sysmon,
             GraphicsCollector(dvt_conn),
             NetworkCollector(dvt_conn, process),
+            EnergyCollector(dvt_conn, process),
             battery,
         ]
         if options.frame_trace:
@@ -387,6 +389,7 @@ def collector_columns() -> dict[str, tuple[str, ...]]:
             SysmonCollector,
             GraphicsCollector,
             NetworkCollector,
+            EnergyCollector,
             BatteryCollector,
             FrameTimingCollector,
         )

@@ -18,6 +18,7 @@ from ios_perf.model import (
     Cpu,
     DeviceMemory,
     DiskIO,
+    Energy,
     Frames,
     Memory,
     Network,
@@ -91,6 +92,27 @@ def slow_frame_pct(df: pd.DataFrame) -> float | None:
     if not frames or slow is None:
         return None
     return round(slow / frames * 100, 2)
+
+
+#: breakdown name -> timeseries column of the energy gauge.
+ENERGY_SOURCES: tuple[tuple[str, str], ...] = (
+    ("cpu", "energy_cpu"),
+    ("gpu", "energy_gpu"),
+    ("display", "energy_display"),
+    ("network", "energy_net"),
+    ("location", "energy_location"),
+    ("overhead", "energy_overhead"),
+)
+
+
+def energy(df: pd.DataFrame) -> Energy:
+    """Xcode energy-impact score: stats of the total, average per source."""
+    breakdown = {}
+    for name, col in ENERGY_SOURCES:
+        avg = summarize(_col(df, col)).avg
+        if avg is not None:
+            breakdown[name] = avg
+    return Energy(impact=summarize(_col(df, "energy")), breakdown=breakdown)
 
 
 @dataclass(frozen=True)
@@ -195,6 +217,7 @@ def report_from_timeseries(df: pd.DataFrame, memory_window_s: int = 60) -> Repor
             consumedMah=_last(df, "battery_mah"),
             consumedPct=round(pct[0] - pct[-1], 2) if len(pct) >= 2 else None,
         ),
+        energy=energy(df),
         thermal=Thermal(avgC=temps.avg, p90C=temps.p90, maxC=temps.max),
     )
 
@@ -250,6 +273,7 @@ def step_metrics(
                     "hangs": fz.hangs,
                     "netRxKb": total(_col(win, "net_rx_kb")),
                     "netTxKb": total(_col(win, "net_tx_kb")),
+                    "energyAvg": summarize(_col(win, "energy")).avg,
                     "requests": reqs,
                 }
             )

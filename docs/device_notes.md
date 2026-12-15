@@ -262,3 +262,22 @@ full-rate frames on both sides, so "gap ≥ 700 ms between smooth frames" would 
   drag through the tool's own reader → 1607 touches, 14.0 s drag, 774 frames, 0 frozen, 0 hangs.
   Event volume while dragging: ~8.9k/s display + ~2.8k/s HID (vs ~500/s on a still screen).
   A real freeze has not been observed yet.
+
+## Energy gauge (2026-12-15, iOS 27.2.1)
+
+* BrowserStack's "Application Battery" (fixture): cumulative `batterymAh` every ~2.2 s, 5.65 mAh over
+  13 min (≈ 26 mA average, far below a lit iPhone's draw), steps of 0–0.018 mAh that follow app
+  activity. So it is a per-app **estimate**, not the battery gauge; their formula is not published.
+* `com.apple.xcode.debug-gauge-data-providers.Energy` (pymobiledevice3 `EnergyMonitor`) answers
+  `sampleAttributes:forPIDs:` over USB **while charging**: per PID `energy.cost` (total) and
+  `energy.{cpu,gpu,display,networking,location}.cost`, `energy.overhead`, `energy.appstate.cost` (8,
+  constant in front), `energy.inducedthermalstate.cost` (-1 = n/a), `kIDEGaugeSecondsSinceInitialQueryKey`.
+  The PID key comes back as int (JSON shows it as a string).
+* Values are a level, not a running total. The first sample (age 0) has display 0: dropped.
+  Total ≈ sum of the source costs; `energy.overhead` (500 during a radio wake-up) is inside
+  `networking.cost`. Display is a flat 452 while the app is in front.
+* Myntra, 45 s, untouched: avg 587, p90 855, max 1062; display 76 %, CPU 12 %, network 9 %, GPU 3 %;
+  a network burst (~+500) every ~8 s. 45/45 s coverage alongside sysmon, graphics, network,
+  battery and the frame trace; no errors.
+* Xcode's Low / High / Very High bands for this score are not published, so the report shows the
+  number only.

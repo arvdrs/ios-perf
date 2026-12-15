@@ -21,6 +21,7 @@ from ios_perf.capture.crashlogs import CRASHLOGS_DIR
 from ios_perf.capture.har_proxy import HAR_FILE
 from ios_perf.capture.syslog import SYSLOG_FILE
 from ios_perf.capture.video import VIDEO_FILE
+from ios_perf.collectors.energy import COLUMNS as COLUMNS_ENERGY
 from ios_perf.config import default_thresholds
 from ios_perf.model import (
     Artifacts,
@@ -142,6 +143,7 @@ def build_result(
             network=has.get("net_rx_kb", False),
             har=False,
             battery="estimated" if battery_ok else False,
+            energy=has.get("energy", False),
         ),
         artifacts=Artifacts(timeseries="timeseries.csv"),
     )
@@ -171,6 +173,7 @@ APP_COLUMNS = frozenset(
         "disk_write_kb",
         "net_rx_kb",
         "net_tx_kb",
+        *COLUMNS_ENERGY,
     }
 )
 

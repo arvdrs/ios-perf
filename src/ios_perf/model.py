@@ -46,6 +46,13 @@ SAMPLE_COLUMNS: tuple[str, ...] = (
     "drag_s",
     "net_rx_kb",
     "net_tx_kb",
+    "energy",
+    "energy_cpu",
+    "energy_gpu",
+    "energy_display",
+    "energy_net",
+    "energy_location",
+    "energy_overhead",
     "battery_mah",
     "battery_pct",
     "current_ma",
@@ -201,6 +208,14 @@ class Battery(_Model):
     designCapacityMah: float | None = None
 
 
+class Energy(_Model):
+    """Xcode's Energy Impact gauge for the app: a unitless score per moment, not mAh."""
+
+    impact: Stats = Field(default_factory=Stats)
+    #: Average score per source: cpu, gpu, display, network, location, overhead.
+    breakdown: dict[str, float] = Field(default_factory=dict)
+
+
 class Thermal(_Model):
     avgC: float | None = None
     p90C: float | None = None
@@ -219,6 +234,7 @@ class Report(_Model):
     frames: Frames = Field(default_factory=Frames, alias="Frames")
     network: Network = Field(default_factory=Network, alias="Network")
     battery: Battery = Field(default_factory=Battery, alias="Battery")
+    energy: Energy = Field(default_factory=Energy, alias="Energy")
     thermal: Thermal = Field(default_factory=Thermal, alias="Thermal")
 
 
@@ -235,6 +251,7 @@ class Step(_Model):
     hangs: int | None = None
     netRxKb: float | None = None
     netTxKb: float | None = None
+    energyAvg: float | None = None
     requests: int | None = None
     loadTimeMs: float | None = None
 
@@ -267,6 +284,7 @@ class Availability(_Model):
     har: bool = False
     #: True, False or "estimated".
     battery: bool | Literal["estimated"] = False
+    energy: bool = False
     video: bool = False
     syslog: bool = False
     crashlogs: bool = False

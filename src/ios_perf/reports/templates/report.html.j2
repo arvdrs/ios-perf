@@ -28,7 +28,7 @@
   color-scheme: light;
   --page: #f9f9f9; --surface: #ffffff; --ink: #191919; --ink-2: #666666;
   --grid: #e7e7e7; --axis: #c2c2c2; --ring: rgba(11,11,11,0.10);
-  --series-1: #257de0; --series-2: #f47230;
+  --series-1: #257de0; --series-2: #f47230; --series-3: #0aa37a; --series-4: #9a9a9a;
   --good: #0aac23; --good-ink: #006c10; --warning: #fbb315; --critical: #dc3c3d; --none: #8a8a8a;
   --step: #6a4ce2; --cursor: #191919;
 }
@@ -38,7 +38,7 @@
     color-scheme: dark;
     --page: #0b0b0b; --surface: #191919; --ink: #efefef; --ink-2: #9c9c9c;
     --grid: #303030; --axis: #474747; --ring: rgba(255,255,255,0.10);
-    --series-1: #338ced; --series-2: #e76624;
+    --series-1: #338ced; --series-2: #e76624; --series-3: #22b98b; --series-4: #7a7a7a;
     --good: #0aac23; --good-ink: #53c556; --step: #9887ef; --cursor: #efefef;
 {%- endset %}
 @media (prefers-color-scheme: dark) {
@@ -201,7 +201,7 @@ try { var t = localStorage.getItem("ios-perf-theme"); if (t === "light" || t ===
   {% if ctx.steps %}
   <div class="scroll">
   <table>
-    <thead><tr><th>Step</th><th class="n">Start</th><th class="n">Duration</th><th class="n">CPU p90</th><th class="n">Memory peak</th><th class="n">FPS (active)</th><th class="n">Slow frames</th><th class="n">Frozen / hangs</th><th class="n">Down / up</th><th class="n">Requests</th><th class="n">Load time</th></tr></thead>
+    <thead><tr><th>Step</th><th class="n">Start</th><th class="n">Duration</th><th class="n">CPU p90</th><th class="n">Memory peak</th><th class="n">FPS (active)</th><th class="n">Slow frames</th><th class="n">Frozen / hangs</th><th class="n">Down / up</th><th class="n">Energy avg</th><th class="n">Requests</th><th class="n">Load time</th></tr></thead>
     <tbody>
     {% for s in ctx.steps %}
       <tr>
@@ -214,6 +214,7 @@ try { var t = localStorage.getItem("ios-perf-theme"); if (t === "light" || t ===
         <td class="n">{{ s.slowFramePct | num(2, "%") | nm }}</td>
         <td class="n">{% if s.frozenFrames is none %}<span class="nm">Not measured</span>{% else %}{{ s.frozenFrames }} / {{ s.hangs or 0 }}{% endif %}</td>
         <td class="n">{{ s.netRxKb | num(1) | nm }} / {{ s.netTxKb | num(1, "KB") | nm }}</td>
+        <td class="n">{{ s.energyAvg | num(0) | nm }}</td>
         <td class="n">{{ s.requests | num(0) | nm }}</td>
         <td class="n">{{ s.loadTimeMs | num(0, "ms") | nm }}</td>
       </tr>

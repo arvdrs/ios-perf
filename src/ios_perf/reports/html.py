@@ -35,6 +35,12 @@ CHART_SPECS: tuple[dict[str, Any], ...] = (
                 {"key": "netTx", "label": "Upload", "var": "--series-2"}]},
     {"id": "temp", "title": "Temperature", "unit": "°C", "sub": "°C (battery sensor)",
      "series": [{"key": "temp", "label": "Temperature", "var": "--series-1"}]},
+    {"id": "energy", "title": "Energy impact (app)", "unit": "",
+     "sub": "Xcode's energy-impact score per second, not mAh",
+     "series": [{"key": "energy", "label": "Total", "var": "--series-1"},
+                {"key": "energyDisplay", "label": "Display", "var": "--series-4"},
+                {"key": "energyCpu", "label": "CPU", "var": "--series-2"},
+                {"key": "energyNet", "label": "Network", "var": "--series-3"}]},
     {"id": "battery", "title": "Battery consumed", "unit": "mAh",
      "sub": "mAh since the run started",
      "series": [{"key": "battery", "label": "Consumed", "var": "--series-1"}]},
@@ -48,6 +54,7 @@ TABLE_COLUMNS: tuple[tuple[str, str, str], ...] = (
     ("Down KB", "net_rx_kb", "sum"),
     ("Up KB", "net_tx_kb", "sum"),
     ("Temp °C", "temp_c", "mean"),
+    ("Energy", "energy", "mean"),
     ("Battery mAh", "battery_mah", "max"),
 )
 
@@ -153,6 +160,7 @@ def _availability(ctx: ReportContext) -> list[tuple[str, bool | str]]:
         ("Network totals", a.network),
         ("HAR (requests)", a.har),
         ("Battery", a.battery),
+        ("Energy impact", a.energy),
         ("Video", a.video),
         ("Device log", a.syslog),
         ("Crash reports", a.crashlogs),

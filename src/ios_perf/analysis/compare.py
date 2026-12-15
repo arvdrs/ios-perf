@@ -43,6 +43,7 @@ METRICS: tuple[_Metric, ...] = (
     _Metric("Avg response time", "ms", "lower", lambda r: r.report.network.avgResponseMs),
     _Metric("p95 response time", "ms", "lower", lambda r: r.report.network.p95ResponseMs),
     _Metric("Battery consumed", "mAh", "lower", lambda r: r.report.battery.consumedMah),
+    _Metric("Energy impact (avg)", "", "lower", lambda r: r.report.energy.impact.avg),
     _Metric("Max temperature", "°C", "lower", lambda r: r.report.thermal.maxC),
 )
 
