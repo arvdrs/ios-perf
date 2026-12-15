@@ -226,3 +226,58 @@ def test_frozen_frames_not_measured_without_dragging(tmp_path: Path) -> None:
     fr = ctx.result.report.frames
     assert (fr.frozenFrames, fr.frozenFramePct, fr.hangs) == (None, None, None)
     assert "Frozen frames" in [a.name for a in ctx.audits if a.status == "not_measured"]
+
+
+def test_request_names_and_types() -> None:
+    from ios_perf.reports.html import _mime_type, _request_name
+
+    assert _request_name("https://api.example.com/v1/items/42?token=abc") == "42"
+    assert _request_name("https://api.example.com/?session=x") == "api.example.com"
+    assert _request_name("https://cdn.example.com/a/file%20name.js") == "file name.js"
+    assert _mime_type("application/json; charset=utf-8") == "json"
+    assert _mime_type("application/x-javascript") == "javascript"
+    assert _mime_type("image/svg+xml") == "svg+xml"
+    assert _mime_type(None) == ""
+
+
+def test_browserstack_style_layout(tmp_path: Path) -> None:
+    pkg = _package(tmp_path / "run", [Step(name="login", startS=5)])
+    build_reports(pkg)
+    html = (pkg / "report.html").read_text()
+    for marker in ('id="net-rows"', 'id="scrub"', 'id="play"', "Video not captured",
+                   "Issues Detected", "Passed Audits", "UI Rendering Performance",
+                   "Battery &amp; Power Usage", "Network Logs", "Diagnostic Logs"):  # fmt: skip
+        assert marker in html, marker
+    data = json.loads(html.split('id="report-data">', 1)[1].split("</script>", 1)[0])
+    assert len(data["requests"]) == 5
+    assert {r["n"] for r in data["requests"]} == {"x"}
+    assert all("?" not in r["p"] for r in data["requests"])
+    assert [r["f"] for r in data["requests"]].count(True) == 1  # the HTTP 500
+    assert data["durationS"] == 40
+
+
+def test_small_video_is_embedded(tmp_path: Path) -> None:
+    from ios_perf.reports import html as html_mod
+
+    pkg = _package(tmp_path / "run", [])
+    result = json.loads((pkg / "result.json").read_text())
+    result["availability"]["video"] = True
+    result["artifacts"]["video"] = "video.mp4"
+    (pkg / "result.json").write_text(json.dumps(result))
+    (pkg / "video.mp4").write_bytes(b"\x00\x00\x00\x18ftypmp42fake-video-bytes")
+    build_reports(pkg)
+    page = (pkg / "report.html").read_text()
+    assert 'id="video-data" data-type="video/mp4"' in page
+    assert "AAAAGGZ0eXBtcDQy" in page  # the bytes, base64
+    assert ' src="video.mp4"' not in page  # no sibling file needed
+
+    # Too big to embed: the report points at the sibling file instead.
+    old = html_mod.EMBED_VIDEO_MAX_BYTES
+    html_mod.EMBED_VIDEO_MAX_BYTES = 4
+    try:
+        build_reports(pkg)
+    finally:
+        html_mod.EMBED_VIDEO_MAX_BYTES = old
+    page = (pkg / "report.html").read_text()
+    assert 'id="video-data"' not in page
+    assert ' src="video.mp4"' in page

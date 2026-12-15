@@ -3,6 +3,7 @@
 {%- set r = ctx.result -%}
 {%- set rep = r.report -%}
 {%- set counts = ctx.counts -%}
+{%- set has_video = r.availability.video and r.artifacts.video -%}
 {%- macro status(s) -%}
   {%- if s == "pass" -%}<span class="chip good"><span class="ic" aria-hidden="true">✓</span>Pass</span>
   {%- elif s == "warn" -%}<span class="chip warning"><span class="ic" aria-hidden="true">!</span>Warning</span>
@@ -17,6 +18,29 @@
   {%- else -%}<span class="chip none"><span class="ic" aria-hidden="true">–</span>Not comparable</span>
   {%- endif -%}
 {%- endmacro -%}
+{#- One headline number. ``key`` names a threshold: its status colours the number. -#}
+{%- macro stat(label, value, tip="", key="", note="") -%}
+  {%- set a = audit.get(key) if key else none -%}
+  {%- set st = a.status if a else "" -%}
+  <div class="stat">
+    <div class="label">{{ label }}{% if tip %} <span class="tip" tabindex="0" role="img" aria-label="{{ tip }}" title="{{ tip }}">ⓘ</span>{% endif %}</div>
+    <div class="big{% if st == 'fail' %} st-fail{% elif st == 'warn' %} st-warn{% endif %}"{% if a and st in ("fail", "warn") %} title="Above the {{ 'error' if st == 'fail' else 'warning' }} level ({{ (a.error if st == 'fail' else a.warn) | num(2, a.unit) }})"{% endif %}>
+      {%- if st in ("fail", "warn") %}<span class="arrow" aria-hidden="true">▲</span>{% endif %}{{ value | nm }}</div>
+    {% if note %}<div class="note">{{ note }}</div>{% endif %}
+  </div>
+{%- endmacro -%}
+{%- macro chart(id, tall=false) -%}
+  {%- set c = charts[id] -%}
+  <div class="chart">
+    <div class="chart-sub">{{ c.sub }}</div>
+    {% if c.available %}
+    <div class="canvas-wrap{% if tall %} tall{% endif %}"><canvas id="chart-{{ c.id }}" role="img" aria-label="{{ c.sub }} over run time"></canvas></div>
+    <div class="legend">{% for l in c.legend %}<span><i style="background:var({{ l.var }})"></i>{{ l.label }}</span>{% endfor %}</div>
+    {% else %}
+    <div class="empty{% if tall %} tall{% endif %}">Not measured</div>
+    {% endif %}
+  </div>
+{%- endmacro -%}
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -26,20 +50,29 @@
 <style>
 :root {
   color-scheme: light;
-  --page: #f9f9f9; --surface: #ffffff; --ink: #191919; --ink-2: #666666;
-  --grid: #e7e7e7; --axis: #c2c2c2; --ring: rgba(11,11,11,0.10);
-  --series-1: #257de0; --series-2: #f47230; --series-3: #0aa37a; --series-4: #9a9a9a;
-  --good: #0aac23; --good-ink: #006c10; --warning: #fbb315; --critical: #dc3c3d; --none: #8a8a8a;
-  --step: #6a4ce2; --cursor: #191919;
+  --page: #f5f6f8; --surface: #ffffff; --ink: #16181d; --ink-2: #5f6672; --ink-3: #8b919c;
+  --grid: #eceef1; --axis: #cfd3d9; --ring: #e3e6ea; --soft: #f1f3f5; --pill: #eef0f3;
+  --bar: #12161d; --bar-ink: #f4f5f7; --bar-2: #a7adb7;
+  --series-1: #2a6fdb; --series-2: #e5822b; --series-3: #12a383; --series-4: #9aa0a9; --series-5: #d6406b;
+  --good: #14a44d; --good-bg: #e3f6ea; --good-ink: #0b6b31;
+  --warning: #e8a317; --warning-bg: #fdf3dc; --warning-ink: #8a5a00;
+  --critical: #d63a3a; --critical-bg: #fde7e7; --critical-ink: #b42323;
+  --none: #8b919c; --none-bg: #eef0f3;
+  --step: #6a4ce2; --cursor: #16181d; --accent: #1f6fd6;
 }
 {#- Dark colours apply when the viewer picks dark with the theme button, or when the system is dark
     and the viewer has not picked light. -#}
 {%- set dark_vars -%}
     color-scheme: dark;
-    --page: #0b0b0b; --surface: #191919; --ink: #efefef; --ink-2: #9c9c9c;
-    --grid: #303030; --axis: #474747; --ring: rgba(255,255,255,0.10);
-    --series-1: #338ced; --series-2: #e76624; --series-3: #22b98b; --series-4: #7a7a7a;
-    --good: #0aac23; --good-ink: #53c556; --step: #9887ef; --cursor: #efefef;
+    --page: #0d0f12; --surface: #171a1f; --ink: #eceef1; --ink-2: #a3a9b3; --ink-3: #7d838d;
+    --grid: #262a31; --axis: #3a3f47; --ring: #2a2e35; --soft: #1e2228; --pill: #242830;
+    --bar: #05070a; --bar-ink: #eceef1; --bar-2: #8d939d;
+    --series-1: #4b8ef0; --series-2: #ee9446; --series-3: #2cc29d; --series-4: #6f757e; --series-5: #ea5f86;
+    --good: #2cbf65; --good-bg: #13301f; --good-ink: #6fdc98;
+    --warning: #f0b43c; --warning-bg: #352a12; --warning-ink: #f3c86a;
+    --critical: #ef5a5a; --critical-bg: #3a1717; --critical-ink: #f58b8b;
+    --none: #7d838d; --none-bg: #242830;
+    --step: #9887ef; --cursor: #eceef1; --accent: #5a9bf2;
 {%- endset %}
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
@@ -50,363 +83,617 @@
 {{ dark_vars }}
 }
 * { box-sizing: border-box; }
+html { scroll-padding-top: 96px; }
 body { margin: 0; background: var(--page); color: var(--ink);
-  font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
-main { max-width: 1240px; margin: 0 auto; padding: 24px 20px 64px; }
-h1 { font-size: 22px; margin: 0 0 4px; font-weight: 650; }
-h2 { font-size: 17px; margin: 0 0 12px; font-weight: 650; }
-h3 { font-size: 14px; margin: 20px 0 8px; font-weight: 650; }
+  font: 14px/1.5 -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+a { color: var(--accent); }
+h1 { font-size: 24px; line-height: 1.25; margin: 0 0 6px; font-weight: 700; }
+h2.sec { font-size: 16px; font-weight: 500; margin: 26px 0 10px; }
+h3 { font-size: 14px; margin: 18px 0 8px; font-weight: 650; }
 p { margin: 0 0 8px; }
-a { color: var(--series-1); }
 .muted { color: var(--ink-2); }
-.card { background: var(--surface); border: 1px solid var(--ring); border-radius: 10px;
-  padding: 20px; margin: 0 0 16px; }
-header.card { position: relative; }
-.theme-toggle { position: absolute; top: 16px; right: 16px; display: inline-flex; align-items: center; gap: 6px;
-  font: inherit; font-size: 12px; color: var(--ink-2); background: transparent; cursor: pointer;
-  border: 1px solid var(--ring); border-radius: 999px; padding: 4px 10px; }
-.theme-toggle:hover { color: var(--ink); border-color: var(--axis); }
-.theme-toggle:focus-visible { outline: 2px solid var(--series-1); outline-offset: 2px; }
-#header h1 { padding-right: 110px; }
-nav.toc { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 10px 0 18px; font-size: 13px; }
-nav.toc a { color: var(--ink-2); text-decoration: none; }
-nav.toc a:hover { color: var(--ink); text-decoration: underline; }
-.meta { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px 20px; margin-top: 14px; }
-.meta div { overflow-wrap: anywhere; min-width: 0; }
-.meta div span { display: block; font-size: 12px; color: var(--ink-2); }
-.tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
-.tile { border: 1px solid var(--ring); border-radius: 8px; padding: 12px 14px; }
-.tile .label { font-size: 12px; color: var(--ink-2); display: flex; align-items: center; gap: 6px; }
-.tile .value { font-size: 26px; font-weight: 600; line-height: 1.2; }
-.dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
-ul.findings { margin: 0; padding-left: 20px; }
-ul.findings li { margin-bottom: 4px; }
+.nm { color: var(--ink-3); font-style: italic; font-weight: 400; }
+
+/* Top bars */
+.topbar { position: sticky; top: 0; z-index: 20; background: var(--bar); color: var(--bar-ink);
+  display: flex; align-items: center; gap: 12px; height: 52px; padding: 0 20px; }
+.brand { font-size: 17px; font-weight: 700; letter-spacing: -0.01em; white-space: nowrap; }
+.brand span { font-weight: 400; }
+.badge { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: rgba(255,255,255,0.12); color: var(--bar-2);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; }
+.topbar .brand, .theme-toggle { flex: none; white-space: nowrap; }
+.topbar .spacer { flex: 1; }
+.theme-toggle { display: inline-flex; align-items: center; gap: 6px; font: inherit; font-size: 12px;
+  color: var(--bar-2); background: transparent; cursor: pointer;
+  border: 1px solid rgba(255,255,255,0.18); border-radius: 999px; padding: 4px 10px; }
+.theme-toggle:hover { color: var(--bar-ink); border-color: rgba(255,255,255,0.4); }
+.theme-toggle:focus-visible, .player button:focus-visible, .tip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.subbar { position: sticky; top: 52px; z-index: 19; background: var(--surface); border-bottom: 1px solid var(--ring);
+  padding: 9px 20px; font-size: 13px; font-weight: 650; display: flex; gap: 16px; align-items: center; }
+.subbar nav { display: flex; flex-wrap: wrap; gap: 2px 14px; font-weight: 400; margin-left: auto; }
+.subbar nav a { color: var(--ink-2); text-decoration: none; font-size: 12px; }
+.subbar nav a:hover { color: var(--ink); text-decoration: underline; }
+
+/* Page layout: video on the left, report on the right, player along the bottom */
+.layout { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 24px; padding: 16px 20px 96px;
+  max-width: 1500px; margin: 0 auto; }
+.side { position: sticky; top: 112px; align-self: start; height: calc(100vh - 190px); min-height: 360px;
+  display: flex; flex-direction: column; gap: 10px; }
+.screen { flex: 1; min-height: 0; background: var(--soft); border: 1px solid var(--ring); border-radius: 12px;
+  overflow: hidden; display: grid; place-items: center; }
+.screen video { width: 100%; height: 100%; object-fit: contain; background: #000; display: block; }
+.screen .empty { color: var(--ink-3); font-style: italic; text-align: center; padding: 16px; }
+.side .hint { font-size: 12px; color: var(--ink-2); }
+.video-pick { background: var(--surface); border: 1px solid var(--ring); border-radius: 10px; padding: 12px; font-size: 12px;
+  color: var(--ink-2); display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.video-pick strong { color: var(--ink); }
+[hidden] { display: none !important; }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+.btn.primary:hover { background: var(--accent); filter: brightness(1.08); }
+main { min-width: 0; }
+
+/* Cards and headline numbers */
+.card { background: var(--surface); border: 1px solid var(--ring); border-radius: 10px; padding: 18px 20px; margin: 0 0 14px; }
+.card-title { display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 650; margin: 0 0 10px; }
+.count { font-size: 11px; font-weight: 700; min-width: 22px; height: 20px; padding: 0 7px; border-radius: 999px;
+  display: inline-grid; place-items: center; }
+.count.critical { background: var(--critical-bg); color: var(--critical-ink); }
+.count.good { background: var(--good-bg); color: var(--good-ink); }
+.count.warning { background: var(--warning-bg); color: var(--warning-ink); }
+.count.none { background: var(--none-bg); color: var(--ink-2); }
+.pills { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.pill { background: var(--pill); border-radius: 999px; padding: 5px 13px; font-size: 13px; }
+.issue-list { list-style: none; margin: 0; padding: 0; }
+.issue-list li { display: flex; gap: 10px; align-items: baseline; padding: 8px 0; border-top: 1px solid var(--grid); }
+.issue-list li:first-child { border-top: 0; padding-top: 2px; }
+.issue-list .mark { color: var(--critical); font-size: 11px; }
+.none-found { text-align: center; font-weight: 650; font-size: 17px; padding: 12px 0 6px; }
+.row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 16px; }
+.row > div { display: flex; flex-direction: column; }
+.row > div > .card { flex: 1; }
+.row.top > div > .card { flex: none; }
+.row > div > h2.sec:first-child { margin-top: 26px; }
+.stats { display: flex; flex-wrap: wrap; gap: 14px 48px; margin-bottom: 12px; }
+.stat .label { font-size: 12px; color: var(--ink-2); }
+.stat .big { font-size: 26px; font-weight: 700; line-height: 1.25; font-variant-numeric: tabular-nums; }
+.stat .big .nm { font-size: 18px; }
+.stat .big.st-fail { color: var(--critical-ink); }
+.stat .big.st-warn { color: var(--warning-ink); }
+.stat .big .arrow { font-size: 18px; margin-right: 2px; vertical-align: 2px; }
+.stat .note { font-size: 12px; color: var(--ink-2); max-width: 260px; }
+.tip { color: var(--ink-3); cursor: help; font-size: 12px; }
+.split { display: grid; grid-template-columns: 230px minmax(0, 1fr); gap: 20px; align-items: start; }
+.split .stats { flex-direction: column; gap: 14px; }
+.chart-sub { font-size: 11px; color: var(--ink-3); margin-bottom: 2px; }
+.canvas-wrap { position: relative; height: 170px; }
+.canvas-wrap.tall { height: 210px; }
+.chart .empty { height: 170px; display: grid; place-items: center; color: var(--ink-3); font-style: italic;
+  background: var(--soft); border-radius: 8px; }
+.chart .empty.tall { height: 210px; }
+.legend { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 16px; font-size: 12px; font-weight: 600; color: var(--ink-2); margin-top: 6px; }
+.legend i { display: inline-block; width: 16px; height: 3px; vertical-align: middle; margin-right: 6px; border-radius: 2px; }
+.text-list { margin: 0; padding-left: 18px; }
+.text-list li { margin-bottom: 4px; }
+
+/* Tables */
 table { width: 100%; border-collapse: collapse; font-size: 13px; }
-th, td { text-align: left; padding: 7px 10px 7px 0; border-bottom: 1px solid var(--grid); vertical-align: top; }
-th { font-weight: 600; color: var(--ink-2); font-size: 12px; }
+th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--grid); vertical-align: top; }
+thead th { font-weight: 600; color: var(--ink-2); font-size: 12px; background: var(--soft); border-bottom: 1px solid var(--ring); }
+.boxed { border: 1px solid var(--ring); border-radius: 8px; overflow: hidden; }
+.boxed table tr:last-child td { border-bottom: 0; }
 td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 td.url { word-break: break-all; }
 .chip { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; font-size: 12px; font-weight: 600; }
-.chip .ic { width: 16px; height: 16px; border-radius: 50%; display: inline-grid; place-items: center;
-  font-size: 10px; color: #fff; }
+.chip .ic { width: 16px; height: 16px; border-radius: 50%; display: inline-grid; place-items: center; font-size: 10px; color: #fff; }
 .chip.good .ic { background: var(--good); }
-.chip.warning .ic { background: var(--warning); color: #0b0b0b; }
+.chip.warning .ic { background: var(--warning); color: #111; }
 .chip.critical .ic { background: var(--critical); }
 .chip.none .ic { background: var(--none); }
-.nm { color: var(--ink-2); font-style: italic; }
-.charts-layout { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 16px; align-items: start; }
-.chart-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
-.chart-box { border: 1px solid var(--ring); border-radius: 8px; padding: 12px 12px 6px; }
-.chart-box h3 { margin: 0 0 2px; }
-.chart-box .sub { font-size: 12px; color: var(--ink-2); margin-bottom: 6px; }
-.chart-box .canvas-wrap { position: relative; height: 190px; }
-.chart-box .empty { height: 190px; display: grid; place-items: center; color: var(--ink-2); font-style: italic; }
-.legend { display: flex; gap: 14px; font-size: 12px; color: var(--ink-2); margin-bottom: 4px; }
-.legend i { display: inline-block; width: 14px; height: 2px; vertical-align: middle; margin-right: 5px; border-radius: 1px; }
-.video-panel { position: sticky; top: 12px; }
-.video-panel video { width: 100%; border-radius: 8px; background: #000; display: block; }
-.video-panel .hint { font-size: 12px; color: var(--ink-2); margin-top: 8px; }
+.tag { display: inline-block; font-size: 11px; font-weight: 600; padding: 1px 8px; border-radius: 999px; background: var(--pill); color: var(--ink-2); }
+.tag.cold { background: #e4edfb; color: #1f56a8; }
+.tag.warm { background: #fdeedf; color: #9a4d0b; }
+:root[data-theme="dark"] .tag.cold { background: #1b2a42; color: #8db6f3; }
+:root[data-theme="dark"] .tag.warm { background: #3a2716; color: #f0b27a; }
+.scroll { max-height: 440px; overflow: auto; }
 details { margin-top: 12px; }
 summary { cursor: pointer; color: var(--ink-2); font-size: 13px; }
-.scroll { max-height: 420px; overflow: auto; }
-.cols-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 24px; }
 dl.defs { display: grid; grid-template-columns: 170px 1fr; gap: 6px 16px; margin: 0; }
 dl.defs dt { font-weight: 600; }
 dl.defs dd { margin: 0; color: var(--ink-2); }
-@media (max-width: 900px) {
-  .charts-layout, .chart-grid, .cols-2 { grid-template-columns: 1fr; }
-  .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .video-panel { position: static; max-width: 320px; }
+
+/* Network log */
+.toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 4px 0 12px; }
+.toolbar input[type="search"], .toolbar select, .pager select { font: inherit; font-size: 13px; color: var(--ink);
+  background: var(--surface); border: 1px solid var(--axis); border-radius: 6px; padding: 6px 10px; }
+.toolbar input[type="search"] { width: 220px; }
+.toolbar label { font-size: 13px; display: inline-flex; gap: 6px; align-items: center; color: var(--ink-2); }
+.toolbar .spacer { flex: 1; }
+.btn { display: inline-flex; align-items: center; font: inherit; font-size: 13px; color: var(--ink); background: var(--surface);
+  border: 1px solid var(--axis); border-radius: 6px; padding: 6px 12px; text-decoration: none; cursor: pointer; }
+.btn:hover { background: var(--soft); }
+.netlog { max-height: 560px; overflow: auto; }
+.netlog thead th { position: sticky; top: 0; z-index: 1; cursor: pointer; user-select: none; white-space: nowrap; }
+.netlog thead th[aria-sort="ascending"]::after { content: " ▲"; font-size: 9px; }
+.netlog thead th[aria-sort="descending"]::after { content: " ▼"; font-size: 9px; }
+.netlog td .name { font-weight: 500; word-break: break-all; }
+.netlog td .where { font-size: 12px; color: var(--ink-2); margin-top: 3px; display: flex; gap: 6px; align-items: center; word-break: break-all; }
+.method { font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 4px; background: var(--pill); color: var(--ink-2); }
+.st-bad { color: var(--critical-ink); font-weight: 600; }
+.dur { min-width: 110px; }
+.dur .track { height: 5px; border-radius: 3px; background: var(--grid); margin-top: 5px; overflow: hidden; }
+.dur .fill { height: 100%; border-radius: 3px; background: var(--series-1); }
+.dur .fill.slow { background: var(--warning); }
+.dur .fill.bad { background: var(--critical); }
+.seek { font: inherit; font-size: 12px; color: var(--accent); background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; }
+.pager { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; margin-top: 12px; font-size: 13px; }
+.pages { display: flex; gap: 4px; }
+.pages button { font: inherit; font-size: 13px; min-width: 32px; height: 32px; border: 1px solid var(--ring); background: var(--surface);
+  color: var(--ink); border-radius: 6px; cursor: pointer; }
+.pages button[aria-current="page"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+.pages button:disabled { color: var(--ink-3); cursor: default; }
+
+/* Player bar */
+.player { position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; height: 60px; background: var(--surface);
+  border-top: 1px solid var(--ring); display: flex; align-items: center; gap: 14px; padding: 0 20px; }
+.player .play { width: 38px; height: 38px; border-radius: 50%; border: 0; background: var(--ink); color: var(--surface);
+  cursor: pointer; display: grid; place-items: center; font-size: 14px; flex: none; }
+.player .time { font-size: 12px; font-variant-numeric: tabular-nums; color: var(--ink-2); min-width: 44px; }
+.track-wrap { position: relative; flex: 1; height: 30px; display: flex; align-items: center; }
+.track-wrap input[type="range"] { width: 100%; margin: 0; accent-color: var(--accent); cursor: pointer; }
+.tick { position: absolute; top: 0; width: 2px; height: 8px; background: var(--step); border: 0; padding: 0; cursor: pointer; transform: translateX(-1px); }
+.tick::after { content: ""; position: absolute; inset: -6px -5px; }
+
+@media (max-width: 1000px) {
+  .layout { grid-template-columns: 1fr; }
+  .side { position: static; height: 420px; max-width: 280px; }
+  .row, .split { grid-template-columns: 1fr; }
   dl.defs { grid-template-columns: 1fr; }
+  .subbar nav { display: none; }
 }
-@media print { .video-panel, nav.toc, .theme-toggle { display: none; } .card { break-inside: avoid; } }
+@media print {
+  .player, .side, .theme-toggle, .toolbar, .pager, .subbar nav { display: none !important; }
+  .topbar, .subbar { position: static; }
+  .layout { display: block; padding-bottom: 0; }
+  .card { break-inside: avoid; }
+  .netlog { max-height: none; }
+}
 </style>
 <script>
 try { var t = localStorage.getItem("ios-perf-theme"); if (t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t); } catch (e) {}
 </script>
 </head>
 <body>
+
+<div class="topbar">
+  <div class="brand">ios-perf <span>App Performance Report</span></div>
+  <span class="badge" title="{% if h.source %}{{ h.source }}{% else %}{{ h.mode | capitalize }} run{% endif %}">{% if h.source %}{{ h.source }}{% else %}{{ h.mode | capitalize }} run{% endif %}</span>
+  <span class="spacer"></span>
+  <button type="button" class="theme-toggle" id="theme-toggle" hidden></button>
+</div>
+<div class="subbar">
+  <span>{{ r.name }}{% if r.startTime %} · {{ h.date or r.startTime }}{% endif %}</span>
+  <nav aria-label="Sections">
+    <a href="#conclusion">Audits</a><a href="#steps">Steps</a><a href="#launch">Launch</a><a href="#charts">Charts</a>
+    <a href="#network">Network</a><a href="#diagnostics">Diagnostics</a><a href="#conditions">Conditions</a>
+    {%- if ctx.comparison %}<a href="#comparison">Comparison</a>{% endif %}
+  </nav>
+</div>
+
+<div class="layout">
+<aside class="side" aria-label="Screen recording">
+  <div class="screen" id="screen">
+    {% if has_video %}
+    <video id="video"{% if not video_b64 %} src="{{ r.artifacts.video }}"{% endif %} data-file="{{ r.artifacts.video }}" muted playsinline preload="auto" aria-label="Screen recording of the run"></video>
+    {% else %}
+    <div class="empty">Video not captured</div>
+    {% endif %}
+  </div>
+  {% if has_video %}
+  <div class="hint" id="video-hint">Use the player bar below; click any chart to jump there. {% if video_b64 %}The video is stored inside this report{% else %}File: <a href="{{ r.artifacts.video }}">{{ r.artifacts.video }}</a> (keep it next to this report){% endif %}.</div>
+  <div class="video-pick" id="video-pick" hidden>
+    <strong>Video not playing?</strong>
+    <label class="btn primary">Choose video file<input type="file" id="video-file" accept="video/mp4,video/*" hidden></label>
+    <span>Pick <code>{{ r.artifacts.video }}</code> from this run's folder, or drag it onto this page. It is opened in this browser only.</span>
+  </div>
+  {% else %}
+  <div class="hint">The player bar still moves the cursor across the charts.</div>
+  {% endif %}
+</aside>
+
 <main>
 
 <!-- 1. Header -->
-<header class="card" id="header">
-  <button type="button" class="theme-toggle" id="theme-toggle" hidden></button>
-  <h1>{{ h.app }}{% if h.version %} <span class="muted">v{{ h.version }}{% if h.build %} ({{ h.build }}){% endif %}</span>{% endif %}</h1>
-  <p class="muted">Client-side performance report{% if h.source %} · {{ h.source }}{% endif %}</p>
-  <div class="meta">
-    <div><span>Device</span>{{ h.device or "Unknown" }}</div>
-    <div><span>iOS</span>{{ h.os_version or "Unknown" }}</div>
-    <div><span>Date</span>{{ h.date or "Unknown" }}</div>
-    <div><span>Duration</span>{{ h.duration }}</div>
-    <div><span>Mode</span>{{ h.mode | capitalize }}</div>
-    <div><span>Bundle ID</span>{{ h.bundle_id or "Unknown" }}</div>
-    <div><span>Run name</span>{{ r.name }}</div>
-    <div><span>Tool</span>{{ h.tool }}</div>
-  </div>
-  <nav class="toc" aria-label="Sections">
-    <a href="#conclusion">Conclusion</a><a href="#limits">Results against limits</a><a href="#steps">Steps</a>
-    <a href="#charts">Charts &amp; video</a><a href="#launch">App launch</a><a href="#network">Network</a>
-    <a href="#diagnostics">Diagnostics</a><a href="#conditions">Conditions &amp; definitions</a>
-    {%- if ctx.comparison %}<a href="#comparison">Comparison</a>{% endif %}
-  </nav>
-</header>
+<section id="header">
+  <h1>{{ h.app }}{% if h.version %} v{{ h.version }}{% if h.build %} ({{ h.build }}){% endif %}{% endif %} • {{ h.device or "Unknown device" }}</h1>
+  <p class="muted">{{ h.bundle_id or "Unknown app" }} • iOS {{ h.os_version or "unknown" }} • {{ h.date or "Unknown date" }} • Duration {{ h.duration }} • {{ h.mode | capitalize }} • {{ h.tool }}</p>
+</section>
 
-<!-- 2. Conclusion -->
-<section class="card" id="conclusion">
-  <h2>Conclusion</h2>
-  <div class="tiles">
-    <div class="tile"><div class="label"><span class="dot" style="background:var(--good)"></span>Passed</div><div class="value">{{ counts["pass"] }}</div></div>
-    <div class="tile"><div class="label"><span class="dot" style="background:var(--warning)"></span>Warnings</div><div class="value">{{ counts["warn"] }}</div></div>
-    <div class="tile"><div class="label"><span class="dot" style="background:var(--critical)"></span>Failed</div><div class="value">{{ counts["fail"] }}</div></div>
-    <div class="tile"><div class="label"><span class="dot" style="background:var(--none)"></span>Not measured</div><div class="value">{{ counts["not_measured"] }}</div></div>
+<!-- 2. Conclusion: issues and audits -->
+<section id="conclusion">
+  <div class="card" style="margin-top:16px">
+    <div class="card-title">Issues Detected <span class="count critical">{{ ctx.top_issues | length }}</span></div>
+    {% if ctx.top_issues %}
+    <ul class="issue-list">{% for line in ctx.top_issues %}<li><span class="mark" aria-hidden="true">▲</span><span>{{ line }}</span></li>{% endfor %}</ul>
+    {% else %}
+    <div class="none-found">No Issues Detected!</div>
+    {% endif %}
   </div>
-  {% if ctx.top_issues %}
-  <h3>Top issues</h3>
-  <ul class="findings">{% for line in ctx.top_issues[:8] %}<li>{{ line }}</li>{% endfor %}</ul>
-  {% else %}
-  <p>No issues found in the measured results.</p>
+  <div class="card">
+    <div class="card-title">Passed Audits <span class="count good">{{ counts["pass"] }}</span></div>
+    <p class="muted">These measurements are within the recommended iOS limits.</p>
+    <div class="pills">{% for a in ctx.audits if a.status == "pass" %}<span class="pill">{{ a.name }}</span>{% else %}<span class="muted">None.</span>{% endfor %}</div>
+  </div>
+  {% if counts["not_measured"] %}
+  <div class="card">
+    <div class="card-title">Not Measured <span class="count none">{{ counts["not_measured"] }}</span></div>
+    <p class="muted">No data for these in this run, so they are neither passed nor failed.</p>
+    <div class="pills">{% for a in ctx.audits if a.status == "not_measured" %}<span class="pill">{{ a.name }}</span>{% endfor %}</div>
+  </div>
   {% endif %}
-  <h3>Summary</h3>
-  <ul class="findings">{% for line in ctx.conclusion %}<li>{{ line }}</li>{% endfor %}</ul>
-  <h3>How the test behaved</h3>
-  <ul class="findings">{% for line in ctx.behaviour %}<li>{{ line }}</li>{% endfor %}</ul>
+  <div class="card">
+    <div class="card-title">Summary</div>
+    <ul class="text-list">{% for line in ctx.conclusion %}<li>{{ line }}</li>{% endfor %}</ul>
+    <details>
+      <summary>How the test behaved</summary>
+      <ul class="text-list" style="margin-top:8px">{% for line in ctx.behaviour %}<li>{{ line }}</li>{% endfor %}</ul>
+    </details>
+  </div>
 </section>
 
 <!-- 3. Results against limits -->
-<section class="card" id="limits">
-  <h2>Results against limits</h2>
-  <table>
-    <thead><tr><th>Metric</th><th>Measured on</th><th class="n">Value</th><th class="n">Warning</th><th class="n">Error</th><th class="n">Of warning level</th><th>Status</th></tr></thead>
-    <tbody>
-    {% for a in ctx.audits %}
-      <tr>
-        <td>{{ a.name }}</td>
-        <td class="muted">{{ a.basis }}</td>
-        <td class="n">{% if a.value is none %}<span class="nm">Not measured</span>{% else %}{{ a.value | num(2, a.unit) }}{% endif %}</td>
-        <td class="n">&gt; {{ a.warn | num(2, a.unit) }}</td>
-        <td class="n">&gt; {{ a.error | num(2, a.unit) }}</td>
-        <td class="n">{% if a.pct_of_limit is none %}–{% else %}{{ a.pct_of_limit | num(0) }} %{% endif %}</td>
-        <td>{{ status(a.status) }}</td>
-      </tr>
-    {% endfor %}
-    </tbody>
-  </table>
-  <p class="muted" style="margin-top:10px">Avg memory is judged on physFootprint ({{ rep.memory.footprintMb.avg | num(2, "MB") }}).
-  {% if rep.memory.memoryUsageMb.avg is not none %}BrowserStack's “Memory Used” figure (anonymous memory) for the same run is {{ rep.memory.memoryUsageMb.avg | num(2, "MB") }} average, {{ rep.memory.memoryUsageMb.max | num(2, "MB") }} peak.{% endif %}</p>
-</section>
-
-<!-- 4. Per-step table -->
-<section class="card" id="steps">
-  <h2>Steps</h2>
-  {% if ctx.steps %}
-  <div class="scroll">
-  <table>
-    <thead><tr><th>Step</th><th class="n">Start</th><th class="n">Duration</th><th class="n">CPU p90</th><th class="n">Memory peak</th><th class="n">FPS (active)</th><th class="n">Slow frames</th><th class="n">Frozen / hangs</th><th class="n">Down / up</th><th class="n">Energy avg</th><th class="n">Requests</th><th class="n">Load time</th></tr></thead>
-    <tbody>
-    {% for s in ctx.steps %}
-      <tr>
-        <td>{{ s.name }}</td>
-        <td class="n">{{ s.startS | clock }}</td>
-        <td class="n">{% if s.durationMs is none %}<span class="nm">Not measured</span>{% else %}{{ (s.durationMs / 1000) | clock }}{% endif %}</td>
-        <td class="n">{{ s.cpuP90 | num(2, "%") | nm }}</td>
-        <td class="n">{{ s.memPeakMb | num(1, "MB") | nm }}</td>
-        <td class="n">{{ s.fpsActiveAvg | num(1) | nm }}</td>
-        <td class="n">{{ s.slowFramePct | num(2, "%") | nm }}</td>
-        <td class="n">{% if s.frozenFrames is none %}<span class="nm">Not measured</span>{% else %}{{ s.frozenFrames }} / {{ s.hangs or 0 }}{% endif %}</td>
-        <td class="n">{{ s.netRxKb | num(1) | nm }} / {{ s.netTxKb | num(1, "KB") | nm }}</td>
-        <td class="n">{{ s.energyAvg | num(0) | nm }}</td>
-        <td class="n">{{ s.requests | num(0) | nm }}</td>
-        <td class="n">{{ s.loadTimeMs | num(0, "ms") | nm }}</td>
-      </tr>
-    {% endfor %}
-    </tbody>
-  </table>
+<section id="limits">
+  <h2 class="sec">Results Against Limits</h2>
+  <div class="card">
+    <div class="boxed"><table>
+      <thead><tr><th>Metric</th><th>Measured on</th><th class="n">Value</th><th class="n">Warning</th><th class="n">Error</th><th class="n">Of warning level</th><th>Status</th></tr></thead>
+      <tbody>
+      {% for a in ctx.audits %}
+        <tr>
+          <td>{{ a.name }}</td>
+          <td class="muted">{{ a.basis }}</td>
+          <td class="n">{% if a.value is none %}<span class="nm">Not measured</span>{% else %}{{ a.value | num(2, a.unit) }}{% endif %}</td>
+          <td class="n">&gt; {{ a.warn | num(2, a.unit) }}</td>
+          <td class="n">&gt; {{ a.error | num(2, a.unit) }}</td>
+          <td class="n">{% if a.pct_of_limit is none %}–{% else %}{{ a.pct_of_limit | num(0) }} %{% endif %}</td>
+          <td>{{ status(a.status) }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table></div>
+    <p class="muted" style="margin-top:10px">Avg memory is judged on physFootprint ({{ rep.memory.footprintMb.avg | num(2, "MB") }}).
+    {% if rep.memory.memoryUsageMb.avg is not none %}BrowserStack's “Memory Used” figure (anonymous memory) for the same run is {{ rep.memory.memoryUsageMb.avg | num(2, "MB") }} average, {{ rep.memory.memoryUsageMb.max | num(2, "MB") }} peak.{% endif %}</p>
   </div>
-  {% else %}
-  <p class="muted">No steps were marked in this run{% if r.source %} (BrowserStack does not record steps){% endif %}. Mark steps with <code>ios-perf step &lt;name&gt;</code> to get per-step results.</p>
-  {% endif %}
 </section>
 
-<!-- 5. Charts over time, synced to the video -->
-<section class="card" id="charts">
-  <h2>Over time</h2>
-  <p class="muted">Run time in minutes:seconds. {% if ctx.steps %}Purple lines mark steps. {% endif %}{% if r.availability.video %}Click a chart to jump the video to that moment; the dark line follows the video.{% endif %}</p>
-  <div class="charts-layout">
-    <div class="chart-grid">
-      {% for c in charts %}
-      <div class="chart-box">
-        <h3>{{ c.title }}</h3>
-        <div class="sub">{{ c.sub }}</div>
-        {% if c.legend %}<div class="legend">{% for l in c.legend %}<span><i style="background:var({{ l.var }})"></i>{{ l.label }}</span>{% endfor %}</div>{% endif %}
-        {% if c.available %}
-        <div class="canvas-wrap"><canvas id="chart-{{ c.id }}" role="img" aria-label="{{ c.title }} over run time"></canvas></div>
+<!-- 4. Steps -->
+<section id="steps">
+  <h2 class="sec">Steps</h2>
+  <div class="card">
+  {% if ctx.steps %}
+    <div class="boxed scroll"><table>
+      <thead><tr><th>Step</th><th class="n">Start</th><th class="n">Duration</th><th class="n">CPU p90</th><th class="n">Memory peak</th><th class="n">FPS (active)</th><th class="n">Slow frames</th><th class="n">Frozen / hangs</th><th class="n">Down / up</th><th class="n">Energy avg</th><th class="n">Requests</th><th class="n">Load time</th></tr></thead>
+      <tbody>
+      {% for s in ctx.steps %}
+        <tr>
+          <td>{{ s.name }}</td>
+          <td class="n"><button type="button" class="seek" data-t="{{ s.startS }}">{{ s.startS | clock }}</button></td>
+          <td class="n">{% if s.durationMs is none %}<span class="nm">Not measured</span>{% else %}{{ (s.durationMs / 1000) | clock }}{% endif %}</td>
+          <td class="n">{{ s.cpuP90 | num(2, "%") | nm }}</td>
+          <td class="n">{{ s.memPeakMb | num(1, "MB") | nm }}</td>
+          <td class="n">{{ s.fpsActiveAvg | num(1) | nm }}</td>
+          <td class="n">{{ s.slowFramePct | num(2, "%") | nm }}</td>
+          <td class="n">{% if s.frozenFrames is none %}<span class="nm">Not measured</span>{% else %}{{ s.frozenFrames }} / {{ s.hangs or 0 }}{% endif %}</td>
+          <td class="n">{{ s.netRxKb | num(1) | nm }} / {{ s.netTxKb | num(1, "KB") | nm }}</td>
+          <td class="n">{{ s.energyAvg | num(0) | nm }}</td>
+          <td class="n">{{ s.requests | num(0) | nm }}</td>
+          <td class="n">{{ s.loadTimeMs | num(0, "ms") | nm }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table></div>
+  {% else %}
+    <p class="muted">No steps were marked in this run{% if r.source %} (BrowserStack does not record steps){% endif %}. Mark steps with <code>ios-perf step &lt;name&gt;</code> to get per-step results.</p>
+  {% endif %}
+  </div>
+</section>
+
+<!-- 5. App size and launch -->
+<section id="launch">
+  <div class="row top">
+    <div>
+      <h2 class="sec">App Size</h2>
+      <div class="card"><div class="stats">
+        {{ stat("Installed app size", rep.app_size.installedMb | num(2, "MB"), "App bundle plus its data on the phone, from the install service.", "appSizeMb") }}
+      </div></div>
+    </div>
+    <div>
+      <h2 class="sec">App Launch Time</h2>
+      {% set st = rep.app_startup_time %}
+      <div class="card">
+        <div class="stats">
+          {{ stat("Cold start p50", st.cold.p50 | num(0, "ms"), defs["Cold start"], "appLaunchTimeMs") }}
+          {{ stat("Cold start p90", st.cold.p90 | num(0, "ms"), defs["Cold start"]) }}
+          {{ stat("Warm start p50", st.warm.p50 | num(0, "ms"), defs["Warm start"]) }}
+        </div>
+        {% set launches = [] %}
+        {% for kind, s in (("cold", st.cold), ("warm", st.warm)) %}{% for v in s.samplesMs %}{% set _ = launches.append((kind, loop.index, v)) %}{% endfor %}{% endfor %}
+        {% if launches %}
+        <div class="boxed scroll" style="max-height:220px"><table>
+          <thead><tr><th>Launch</th><th>Start type</th><th class="n">Load time</th></tr></thead>
+          <tbody>{% for kind, i, v in launches %}<tr><td>#{{ i }}</td><td><span class="tag {{ kind }}">{{ kind | capitalize }} start</span></td><td class="n">{{ v | num(0, "ms") }}</td></tr>{% endfor %}</tbody>
+        </table></div>
+        <p class="muted" style="margin-top:8px">Cold p90 {{ st.cold.p90 | num(0, "ms") | nm }} over {{ st.cold.samplesMs | length }} launches · warm p90 {{ st.warm.p90 | num(0, "ms") | nm }} over {{ st.warm.samplesMs | length }} · {{ status(launch_status) }}</p>
         {% else %}
-        <div class="empty">Not measured</div>
+        <p class="muted">Launch time was not captured in this run, so it is reported as not measured, not as 0 or a pass.{% if r.source %} (BrowserStack's report shows 0 / “&lt;1 s” for it.){% endif %}</p>
         {% endif %}
       </div>
-      {% endfor %}
     </div>
-    <aside class="video-panel">
-      {% if r.availability.video and r.artifacts.video %}
-      <video id="video" src="{{ r.artifacts.video }}" controls muted playsinline preload="metadata"></video>
-      <div class="hint">Video: <a href="{{ r.artifacts.video }}">{{ r.artifacts.video }}</a> (kept next to this report).</div>
-      {% else %}
-      <div class="chart-box"><div class="empty">Video not captured</div></div>
-      {% endif %}
-    </aside>
   </div>
-  <details>
-    <summary>Data table (10-second averages)</summary>
-    <div class="scroll">
-    <table>
-      <thead><tr><th class="n">Time</th>{% for c in table.columns %}<th class="n">{{ c }}</th>{% endfor %}</tr></thead>
-      <tbody>{% for row in table.rows %}<tr><td class="n">{{ row[0] | clock }}</td>{% for v in row[1:] %}<td class="n">{{ v | num(1) | dash }}</td>{% endfor %}</tr>{% endfor %}</tbody>
-    </table>
+</section>
+
+<!-- 6. Metrics over time, synced to the video -->
+<section id="charts">
+  <h2 class="sec">UI Rendering Performance</h2>
+  {% set fr = rep.frames %}
+  <div class="card">
+    <div class="stats">
+      {{ stat("Slow frames", fr.slowFramePct | num(2, "%"), defs["Slow frame %"], "slowFramePct") }}
+      {{ stat("FPS (active seconds)", fr.fpsActive.avg | num(1), defs["Idle second"]) }}
+      {{ stat("FPS (all seconds)", fr.fpsAll.avg | num(1), "Idle seconds counted as 0 FPS, as BrowserStack does.") }}
+      {{ stat("Frozen frames", fr.frozenFramePct | num(3, "%"), defs["Frozen frame"], "frozenFramePct", (fr.frozenFrames | string) ~ " frozen, " ~ ((fr.hangs or 0) | string) ~ " hangs, while dragging for " ~ (fr.dragSeconds | num(1, "s")) if fr.frozenFrames is not none else "") }}
     </div>
-    <p class="muted">Full per-second data: <a href="{{ r.artifacts.timeseries }}">{{ r.artifacts.timeseries }}</a>.</p>
-  </details>
+    {{ chart("fps", true) }}
+  </div>
+
+  <div class="row">
+    <div>
+      <h2 class="sec">Memory Usage</h2>
+      <div class="card">
+        <div class="stats">
+          {{ stat("Avg memory used", rep.memory.footprintMb.avg | num(2, "MB"), defs["Memory"], "memoryAvgMb") }}
+          {{ stat("Max memory used", rep.memory.footprintMb.max | num(2, "MB"), defs["Memory"]) }}
+          {{ stat("Growth", rep.memory.growth.pct | num(0, "%"), defs["Memory growth"]) }}
+        </div>
+        {{ chart("memory") }}
+      </div>
+    </div>
+    <div>
+      <h2 class="sec">CPU Usage</h2>
+      <div class="card">
+        <div class="stats">
+          {{ stat("Avg CPU used", rep.cpu.avg | num(2, "%"), defs["CPU %"], "cpuAvgPct") }}
+          {{ stat("Max CPU used", rep.cpu.max | num(2, "%"), defs["CPU %"]) }}
+          {{ stat("Threads (avg)", rep.cpu.threads.avg | num(0)) }}
+        </div>
+        {{ chart("cpu") }}
+      </div>
+    </div>
+  </div>
+
+  {% set dm = rep.device_memory %}
+  <div class="row">
+    <div>
+      <h2 class="sec">Device Memory</h2>
+      <div class="card">
+        <div class="stats">
+          {{ stat("Avg occupied memory", (dm.usedMb.avg / 1000) | num(2, "GB") if dm.usedMb.avg is not none else none | num, defs["Device memory"]) }}
+          {{ stat("Max occupied memory", (dm.usedMb.max / 1000) | num(2, "GB") if dm.usedMb.max is not none else none | num, defs["Device memory"]) }}
+          {{ stat("Total device memory", (dm.totalMb / 1000) | num(2, "GB") if dm.totalMb is not none else none | num) }}
+        </div>
+        {{ chart("devmem") }}
+      </div>
+    </div>
+    <div>
+      <h2 class="sec">Temperature</h2>
+      <div class="card">
+        <div class="stats">
+          {{ stat("Max battery temperature", rep.thermal.maxC | num(1, "°C")) }}
+          {{ stat("Avg", rep.thermal.avgC | num(1, "°C")) }}
+        </div>
+        {{ chart("temp") }}
+      </div>
+    </div>
+  </div>
+
+  <h2 class="sec">Battery &amp; Power Usage</h2>
+  {% set bat = rep.battery %}
+  {% set en = rep.energy %}
+  <div class="card">
+    <div class="split">
+      <div class="stats">
+        {{ stat("Total battery consumed", bat.consumedPct | num(2, "%"), defs["Battery consumed"], "", (bat.consumedMah | num(2, "mAh")) if bat.consumedMah is not none else ("The phone was charging (USB), so battery use cannot be measured." if r.conditions.charging else "")) }}
+      </div>
+      {{ chart("battery") }}
+    </div>
+    <div class="split" style="margin-top:18px; padding-top:16px; border-top:1px solid var(--grid)">
+      <div class="stats">
+        {{ stat("Energy impact (avg)", en.impact.avg | num(0), defs["Energy impact"], "", ("p90 " ~ (en.impact.p90 | num(0)) ~ " · peak " ~ (en.impact.max | num(0))) if en.impact.avg is not none else "") }}
+        {% if en.breakdown %}
+        {% set whole = (en.breakdown.get("cpu", 0) + en.breakdown.get("gpu", 0) + en.breakdown.get("display", 0) + en.breakdown.get("network", 0) + en.breakdown.get("location", 0)) %}
+        {% if whole > 0 %}
+        <div class="stat"><div class="label">Where it went</div>
+          <div class="note">{% for k in ("display", "cpu", "network", "gpu", "location") if en.breakdown.get(k, 0) / whole >= 0.01 %}{{ k | capitalize }} {{ "%.0f" | format(en.breakdown[k] / whole * 100) }} %{% if not loop.last %} · {% endif %}{% endfor %}</div></div>
+        {% endif %}
+        {% endif %}
+      </div>
+      {{ chart("energy") }}
+    </div>
+  </div>
+
+  <div class="row">
+    <div>
+      <h2 class="sec">Disk Usage</h2>
+      <div class="card">
+        <div class="stats">
+          {{ stat("Total disk read", rep.disk_io.readMbTotal | num(2, "MB"), defs["Units"], "diskReadMbTotal") }}
+          {{ stat("Total disk write", rep.disk_io.writeMbTotal | num(2, "MB"), defs["Units"], "diskWriteMbTotal") }}
+        </div>
+        {{ chart("disk") }}
+      </div>
+    </div>
+    <div>
+      <h2 class="sec">Network Data Usage</h2>
+      <div class="card">
+        <div class="stats">
+          {{ stat("Total data uploaded", rep.network.txKbTotal | num(2, "KB"), defs["Units"]) }}
+          {{ stat("Total data downloaded", rep.network.rxKbTotal | num(2, "KB"), defs["Units"], "networkRxKbTotal") }}
+        </div>
+        {{ chart("network") }}
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <details style="margin-top:0">
+      <summary>Data table (10-second averages)</summary>
+      <div class="boxed scroll" style="margin-top:10px"><table>
+        <thead><tr><th class="n">Time</th>{% for c in table.columns %}<th class="n">{{ c }}</th>{% endfor %}</tr></thead>
+        <tbody>{% for row in table.rows %}<tr><td class="n">{{ row[0] | clock }}</td>{% for v in row[1:] %}<td class="n">{{ v | num(1) | dash }}</td>{% endfor %}</tr>{% endfor %}</tbody>
+      </table></div>
+      <p class="muted" style="margin-top:8px">Full per-second data: <a href="{{ r.artifacts.timeseries }}">{{ r.artifacts.timeseries }}</a>.</p>
+    </details>
+  </div>
 </section>
 
-<!-- 6. App launch -->
-<section class="card" id="launch">
-  <h2>App launch</h2>
-  {% set st = rep.app_startup_time %}
-  <table>
-    <thead><tr><th>Launch</th><th class="n">Samples</th><th class="n">p50</th><th class="n">p90</th><th>Values (ms)</th><th>Status</th></tr></thead>
-    <tbody>
-    {% for label, s in (("Cold start", st.cold), ("Warm start", st.warm)) %}
-      <tr>
-        <td>{{ label }}</td>
-        <td class="n">{{ s.samplesMs | length }}</td>
-        <td class="n">{{ s.p50 | num(0, "ms") | nm }}</td>
-        <td class="n">{{ s.p90 | num(0, "ms") | nm }}</td>
-        <td>{% if s.samplesMs %}{{ s.samplesMs | map("round") | map("int") | join(", ") }}{% else %}<span class="nm">Not measured</span>{% endif %}</td>
-        <td>{% if label == "Cold start" %}{{ status(launch_status) }}{% elif s.p50 is none %}{{ status("not_measured") }}{% else %}<span class="muted">No limit</span>{% endif %}</td>
-      </tr>
-    {% endfor %}
-    </tbody>
-  </table>
-  {% if not r.availability.startup %}
-  <p class="muted" style="margin-top:10px">Launch time was not captured in this run, so it is reported as not measured, not as 0 or a pass.{% if r.source %} (BrowserStack's report shows 0 / “&lt;1 s” for it.){% endif %}</p>
-  {% endif %}
-  <p class="muted" style="margin-top:6px">Installed app size: {{ rep.app_size.installedMb | num(2, "MB") }}.</p>
-</section>
-
-<!-- 7. Network -->
-<section class="card" id="network">
-  <h2>Network</h2>
-  {% for line in ctx.network_text %}<p>{{ line }}</p>{% endfor %}
-  {% if r.availability.har and r.artifacts.har %}<p class="muted">Requests: <a href="{{ r.artifacts.har }}">{{ r.artifacts.har }}</a>{% if not r.source %} (credentials redacted, bodies removed). The proxy records all of the phone's HTTP(S) traffic during the run, so requests from other apps and iOS itself are included; close other apps for a clean capture{% endif %}.</p>{% endif %}
+<!-- 7. Network logs -->
+<section id="network">
+  <h2 class="sec">Network Logs</h2>
   {% set n = ctx.network %}
-  {% if n %}
-  <div class="tiles" style="margin-top:12px">
-    <div class="tile"><div class="label">Requests</div><div class="value">{{ n.summary.requests | num(0) }}</div></div>
-    <div class="tile"><div class="label">Failed</div><div class="value">{{ n.summary.failed | num(0) }}</div></div>
-    <div class="tile"><div class="label">Avg response</div><div class="value">{{ n.summary.avg_ms | num(0, "ms") }}</div></div>
-    <div class="tile"><div class="label">p95 response</div><div class="value">{{ n.summary.p95_ms | num(0, "ms") }}</div></div>
-  </div>
-  <p class="muted">Data: {{ rep.network.rxKbTotal | num(2, "KB") }} downloaded, {{ rep.network.txKbTotal | num(2, "KB") }} uploaded. URLs are shown without query strings, which can carry tokens.</p>
-  <div class="cols-2">
-    <div>
-      <h3>Slowest 10</h3>
-      <table><thead><tr><th>Request</th><th class="n">Status</th><th class="n">Time</th></tr></thead><tbody>
-      {% for q in n.slowest %}<tr><td class="url">{{ q.method }} {{ q.host }}{{ q.path }}</td><td class="n">{{ q.status | num(0) | dash }}</td><td class="n">{{ q.time_ms | num(0, "ms") }}</td></tr>{% endfor %}
-      </tbody></table>
+  <div class="card">
+    <div class="stats">
+      {{ stat("API requests", (n.summary.requests if n else none) | num(0)) }}
+      {{ stat("Failed", (n.summary.failed if n else none) | num(0), "No response, or HTTP status 400 or above.") }}
+      {{ stat("Avg response time", (n.summary.avg_ms if n else none) | num(2, "ms")) }}
+      {{ stat("p95 response time", (n.summary.p95_ms if n else none) | num(0, "ms")) }}
+      {{ stat("Total data transferred", (transferred_bytes / 1000 if n else none) | num(2, "KB"), "Sum of response body sizes in the HAR.") }}
     </div>
-    <div>
-      <h3>Largest 10</h3>
-      <table><thead><tr><th>Request</th><th class="n">Status</th><th class="n">Size</th></tr></thead><tbody>
-      {% for q in n.largest %}<tr><td class="url">{{ q.method }} {{ q.host }}{{ q.path }}</td><td class="n">{{ q.status | num(0) | dash }}</td><td class="n">{{ q.response_bytes | bytes }}</td></tr>{% endfor %}
-      </tbody></table>
+    {% for line in ctx.network_text %}<p class="muted">{{ line }}</p>{% endfor %}
+    {% if n %}
+    <div class="toolbar">
+      <input type="search" id="net-search" placeholder="Search in logs" aria-label="Search requests">
+      <span class="spacer"></span>
+      <label><input type="checkbox" id="net-errors"> Errors only</label>
+      <select id="net-type" aria-label="Request type"><option value="">All request types</option>{% for t in request_types %}<option value="{{ t }}">{{ t }}</option>{% endfor %}</select>
+      {% if r.artifacts.har %}<a class="btn" href="{{ r.artifacts.har }}" download>Download raw logs (.har)</a>{% endif %}
     </div>
+    <div class="boxed netlog"><table>
+      <thead><tr>
+        <th data-sort="n">File name</th><th data-sort="s" class="n">Status</th><th data-sort="t">Type</th>
+        <th data-sort="b" class="n">Size</th><th data-sort="d">Duration</th><th data-sort="at" class="n">At</th>
+      </tr></thead>
+      <tbody id="net-rows"><tr><td colspan="6" class="muted">The request list needs JavaScript.</td></tr></tbody>
+    </table></div>
+    <div class="pager">
+      <label><select id="net-size" aria-label="Requests per page"><option>25</option><option selected>50</option><option>100</option></select> items per page</label>
+      <span id="net-showing" class="muted"></span>
+      <div class="pages" id="net-pages"></div>
+    </div>
+    <p class="muted" style="margin-top:10px">URLs are shown without query strings, which can carry tokens.{% if not r.source %} The HAR is sanitized (credentials redacted, bodies removed). The proxy records all of the phone's HTTP(S) traffic, so requests from other apps and iOS itself are included.{% endif %} Click a time under “At” to jump the video there.</p>
+    <details>
+      <summary>Busiest hosts</summary>
+      <div class="boxed" style="margin-top:10px"><table><thead><tr><th>Host</th><th class="n">Requests</th><th class="n">Failed</th><th class="n">Response data</th><th class="n">Avg time</th></tr></thead><tbody>
+      {% for host in n.hosts %}<tr><td>{{ host.host }}</td><td class="n">{{ host.requests | num(0) }}</td><td class="n">{{ host.failed | num(0) }}</td><td class="n">{{ host.response_kb | num(1, "KB") }}</td><td class="n">{{ host.avg_ms | num(0, "ms") | nm }}</td></tr>{% endfor %}
+      </tbody></table></div>
+    </details>
+    {% endif %}
   </div>
-  <h3>Busiest hosts</h3>
-  <table><thead><tr><th>Host</th><th class="n">Requests</th><th class="n">Failed</th><th class="n">Response data</th><th class="n">Avg time</th></tr></thead><tbody>
-  {% for host in n.hosts %}<tr><td>{{ host.host }}</td><td class="n">{{ host.requests | num(0) }}</td><td class="n">{{ host.failed | num(0) }}</td><td class="n">{{ host.response_kb | num(1, "KB") }}</td><td class="n">{{ host.avg_ms | num(0, "ms") | nm }}</td></tr>{% endfor %}
-  </tbody></table>
-  <h3>Failed requests ({{ n.failures | length }})</h3>
-  {% if n.failures %}
-  <div class="scroll"><table><thead><tr><th class="n">At</th><th>Request</th><th class="n">Status</th><th class="n">Time</th></tr></thead><tbody>
-  {% for q in n.failures %}<tr><td class="n">{{ q.started | runclock(start) }}</td><td class="url">{{ q.method }} {{ q.host }}{{ q.path }}</td><td class="n">{{ q.status | num(0) | dash }}</td><td class="n">{{ q.time_ms | num(0, "ms") | nm }}</td></tr>{% endfor %}
-  </tbody></table></div>
-  {% else %}<p class="muted">None.</p>{% endif %}
-  {% endif %}
 </section>
 
 <!-- 8. Diagnostics -->
-<section class="card" id="diagnostics">
-  <h2>Diagnostics</h2>
-  {% for line in ctx.diagnostics_text %}<p>{{ line }}</p>{% endfor %}
-  {% set d = ctx.diagnostics %}
-  {% if d.app_errors %}
-  <h3>App errors (deduplicated)</h3>
-  <table><thead><tr><th>Message</th><th class="n">Count</th><th class="n">First at</th></tr></thead><tbody>
-  {% for e in d.app_errors %}<tr><td class="url">{{ e.message }}</td><td class="n">{{ e.count }}</td><td class="n">{{ e.first_s | clock }}</td></tr>{% endfor %}
-  </tbody></table>
-  {% endif %}
-  {% if d.top_errors %}
-  <h3>Most repeated errors, all processes</h3>
-  <table><thead><tr><th>Process</th><th>Message</th><th class="n">Count</th><th class="n">First at</th></tr></thead><tbody>
-  {% for e in d.top_errors %}<tr><td>{{ e.process }}</td><td class="url">{{ e.message }}</td><td class="n">{{ e.count }}</td><td class="n">{{ e.first_s | clock }}</td></tr>{% endfor %}
-  </tbody></table>
-  {% endif %}
-  <h3>Crash reports</h3>
-  {% if d.crash_reports %}
-  <table><thead><tr><th>File</th><th class="n">Size</th></tr></thead><tbody>
-  {% for c in d.crash_reports %}<tr><td><a href="{{ r.artifacts.crashlogs }}{{ c.name }}">{{ c.name }}</a></td><td class="n">{{ c.size_bytes | bytes }}</td></tr>{% endfor %}
-  </tbody></table>
-  {% elif r.availability.crashlogs %}<p class="muted">None found.</p>
-  {% else %}<p class="nm">Not collected.</p>{% endif %}
-  {% if r.artifacts.syslog %}<p class="muted" style="margin-top:10px">Device log: <a href="{{ r.artifacts.syslog }}">{{ r.artifacts.syslog }}</a></p>{% endif %}
+<section id="diagnostics">
+  <h2 class="sec">Diagnostic Logs</h2>
+  <div class="card">
+    {% for line in ctx.diagnostics_text %}<p>{{ line }}</p>{% endfor %}
+    <div class="toolbar" style="margin-top:10px">
+      {% if r.artifacts.syslog %}<a class="btn" href="{{ r.artifacts.syslog }}" download>Download device log</a>{% endif %}
+      {% if r.artifacts.crashlogs and ctx.diagnostics.crash_reports %}<a class="btn" href="{{ r.artifacts.crashlogs }}">Open crash reports folder</a>{% endif %}
+      {% if r.artifacts.timeseries %}<a class="btn" href="{{ r.artifacts.timeseries }}" download>Download timeseries (.csv)</a>{% endif %}
+    </div>
+    {% set d = ctx.diagnostics %}
+    {% if d.app_errors %}
+    <h3>App errors (deduplicated)</h3>
+    <div class="boxed scroll"><table><thead><tr><th>Message</th><th class="n">Count</th><th class="n">First at</th></tr></thead><tbody>
+    {% for e in d.app_errors %}<tr><td class="url">{{ e.message }}</td><td class="n">{{ e.count }}</td><td class="n"><button type="button" class="seek" data-t="{{ e.first_s }}">{{ e.first_s | clock }}</button></td></tr>{% endfor %}
+    </tbody></table></div>
+    {% endif %}
+    {% if d.top_errors %}
+    <details>
+      <summary>Most repeated errors, all processes</summary>
+      <div class="boxed scroll" style="margin-top:10px"><table><thead><tr><th>Process</th><th>Message</th><th class="n">Count</th><th class="n">First at</th></tr></thead><tbody>
+      {% for e in d.top_errors %}<tr><td>{{ e.process }}</td><td class="url">{{ e.message }}</td><td class="n">{{ e.count }}</td><td class="n">{{ e.first_s | clock }}</td></tr>{% endfor %}
+      </tbody></table></div>
+    </details>
+    {% endif %}
+    <h3>Crash reports</h3>
+    {% if d.crash_reports %}
+    <div class="boxed"><table><thead><tr><th>File</th><th class="n">Size</th></tr></thead><tbody>
+    {% for c in d.crash_reports %}<tr><td><a href="{{ r.artifacts.crashlogs }}{{ c.name }}">{{ c.name }}</a></td><td class="n">{{ c.size_bytes | bytes }}</td></tr>{% endfor %}
+    </tbody></table></div>
+    {% elif r.availability.crashlogs %}<p class="muted">None found.</p>
+    {% else %}<p class="nm">Not collected.</p>{% endif %}
+  </div>
 </section>
 
 <!-- 9. Test conditions and metric definitions -->
-<section class="card" id="conditions">
-  <h2>Test conditions</h2>
-  <div class="cols-2">
-    <table><tbody>
-      <tr><th>Device</th><td>{{ r.device.name or "Unknown" }}{% if r.device.model %} ({{ r.device.model }}){% endif %}</td></tr>
-      <tr><th>iOS</th><td>{{ r.device.osVersion or "Unknown" }}</td></tr>
-      <tr><th>Chip</th><td>{{ r.device.cpu or "Unknown" }}</td></tr>
-      <tr><th>RAM</th><td>{{ r.device.ramMb | num(0, "MB") | unknown }}</td></tr>
-      <tr><th>Resolution</th><td>{{ r.device.resolution or "Unknown" }}</td></tr>
-      <tr><th>Charging</th><td>{% if r.conditions.charging is none %}Unknown{% elif r.conditions.charging %}Yes: battery figures are not valid{% else %}No{% endif %}</td></tr>
-      <tr><th>Temperature</th><td>{{ r.conditions.tempStartC | num(1, "°C") | unknown }} → {{ r.conditions.tempEndC | num(1, "°C") | unknown }}</td></tr>
-      <tr><th>Network</th><td>{{ r.conditions.network or "Unknown" }}</td></tr>
-      <tr><th>HTTP proxy</th><td>{% if r.conditions.proxy is none %}Unknown{% elif r.conditions.proxy %}Yes (HAR captured){% else %}No{% endif %}</td></tr>
-      <tr><th>CPU normalization</th><td>{{ rep.cpu.normalization }}</td></tr>
-    </tbody></table>
-    <table><thead><tr><th>Data captured</th><th>Available</th></tr></thead><tbody>
-      {% for label, v in availability %}<tr><td>{{ label }}</td><td>{% if v == "estimated" %}Estimated{% elif v %}Yes{% else %}<span class="nm">No</span>{% endif %}</td></tr>{% endfor %}
-    </tbody></table>
+<section id="conditions">
+  <h2 class="sec">Test Conditions</h2>
+  <div class="card">
+    <div class="row">
+      <div class="boxed"><table><tbody>
+        <tr><th>Device</th><td>{{ r.device.name or "Unknown" }}{% if r.device.model %} ({{ r.device.model }}){% endif %}</td></tr>
+        <tr><th>iOS</th><td>{{ r.device.osVersion or "Unknown" }}</td></tr>
+        <tr><th>Chip</th><td>{{ r.device.cpu or "Unknown" }}</td></tr>
+        <tr><th>RAM</th><td>{{ r.device.ramMb | num(0, "MB") | unknown }}</td></tr>
+        <tr><th>Resolution</th><td>{{ r.device.resolution or "Unknown" }}</td></tr>
+        <tr><th>Charging</th><td>{% if r.conditions.charging is none %}Unknown{% elif r.conditions.charging %}Yes: battery figures are not valid{% else %}No{% endif %}</td></tr>
+        <tr><th>Temperature</th><td>{{ r.conditions.tempStartC | num(1, "°C") | unknown }} → {{ r.conditions.tempEndC | num(1, "°C") | unknown }}</td></tr>
+        <tr><th>Network</th><td>{{ r.conditions.network or "Unknown" }}</td></tr>
+        <tr><th>HTTP proxy</th><td>{% if r.conditions.proxy is none %}Unknown{% elif r.conditions.proxy %}Yes (HAR captured){% else %}No{% endif %}</td></tr>
+        <tr><th>CPU normalization</th><td>{{ rep.cpu.normalization }}</td></tr>
+      </tbody></table></div>
+      <div class="boxed"><table><thead><tr><th>Data captured</th><th>Available</th></tr></thead><tbody>
+        {% for label, v in availability %}<tr><td>{{ label }}</td><td>{% if v == "estimated" %}Estimated{% elif v %}Yes{% else %}<span class="nm">No</span>{% endif %}</td></tr>{% endfor %}
+      </tbody></table></div>
+    </div>
+    <h3>Metric definitions</h3>
+    <dl class="defs">{% for term, text in ctx.definitions %}<dt>{{ term }}</dt><dd>{{ text }}</dd>{% endfor %}</dl>
   </div>
-  <h3>Metric definitions</h3>
-  <dl class="defs">{% for term, text in ctx.definitions %}<dt>{{ term }}</dt><dd>{{ text }}</dd>{% endfor %}</dl>
 </section>
 
 <!-- 10. Comparison -->
 {% if ctx.comparison %}
-<section class="card" id="comparison">
-  <h2>Comparison with baseline</h2>
-  <p class="muted">Baseline: {{ ctx.baseline_name }}. Changes under {{ same_within }} % count as the same.</p>
-  <table>
-    <thead><tr><th>Metric</th><th class="n">Baseline</th><th class="n">This run</th><th class="n">Change</th><th class="n">Change %</th><th>Verdict</th></tr></thead>
-    <tbody>
-    {% for c in ctx.comparison %}
-      <tr><td>{{ c.name }}</td><td class="n">{{ c.baseline | num(2, c.unit) }}</td><td class="n">{{ c.run | num(2, c.unit) }}</td>
-      <td class="n">{% if c.delta is none %}–{% else %}{{ "%+.2f" | format(c.delta) }}{% endif %}</td>
-      <td class="n">{% if c.delta_pct is none %}–{% else %}{{ "%+.1f" | format(c.delta_pct) }} %{% endif %}</td>
-      <td>{{ verdict(c.verdict) }}</td></tr>
-    {% endfor %}
-    </tbody>
-  </table>
+<section id="comparison">
+  <h2 class="sec">Comparison With Baseline</h2>
+  <div class="card">
+    <p class="muted">Baseline: {{ ctx.baseline_name }}. Changes under {{ same_within }} % count as the same.</p>
+    <div class="boxed"><table>
+      <thead><tr><th>Metric</th><th class="n">Baseline</th><th class="n">This run</th><th class="n">Change</th><th class="n">Change %</th><th>Verdict</th></tr></thead>
+      <tbody>
+      {% for c in ctx.comparison %}
+        <tr><td>{{ c.name }}</td><td class="n">{{ c.baseline | num(2, c.unit) }}</td><td class="n">{{ c.run | num(2, c.unit) }}</td>
+        <td class="n">{% if c.delta is none %}–{% else %}{{ "%+.2f" | format(c.delta) }}{% endif %}</td>
+        <td class="n">{% if c.delta_pct is none %}–{% else %}{{ "%+.1f" | format(c.delta_pct) }} %{% endif %}</td>
+        <td>{{ verdict(c.verdict) }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table></div>
+  </div>
 </section>
 {% endif %}
 
-<p class="muted">Generated by {{ h.tool }}. This file works offline; keep it next to {{ r.artifacts.video or "the run's artifacts" }}.</p>
+<p class="muted" style="margin-top:18px">Generated by {{ h.tool }}. This file works offline{% if video_b64 %} and carries its own video{% else %}; keep it next to {{ r.artifacts.video or "the run's artifacts" }}{% endif %}.</p>
 </main>
+</div>
 
-<script type="application/json" id="report-data">{{ payload | tojson }}</script>
+<div class="player" role="group" aria-label="Playback">
+  <button type="button" class="play" id="play" aria-label="Play">▶</button>
+  <span class="time" id="t-now">0:00</span>
+  <div class="track-wrap" id="track"><input type="range" id="scrub" min="0" max="1" step="0.1" value="0" aria-label="Run time"></div>
+  <span class="time" id="t-end">0:00</span>
+</div>
+
+{% if video_b64 %}<script type="application/octet-stream" id="video-data" data-type="{{ video_type }}">{{ video_b64 }}</script>
+{% endif %}<script type="application/json" id="report-data">{{ payload | tojson }}</script>
 <script>{{ chartjs | safe }}</script>
 <script>
 (function () {
@@ -427,12 +714,118 @@ try { var t = localStorage.getItem("ios-perf-theme"); if (t === "light" || t ===
     return Number(v).toLocaleString(undefined, { maximumFractionDigits: digits });
   }
 
+  // ---- Run-time cursor: follows the video when there is one, else a timer the player bar drives.
+  var tMax = Math.max(D.durationS || 0, D.chart.t.length ? D.chart.t[D.chart.t.length - 1] : 0);
+  var offset = D.videoOffsetS || 0;
+  var virtualT = 0, playing = false, lastTick = null, touched = false;
+  // The video drives the cursor when it plays; a missing or broken video falls back to a timer.
+  function live() { return !!video && !(video.error && video.readyState === 0); }
+  function now() { return live() ? video.currentTime + offset : virtualT; }
+  function seek(t) {
+    t = Math.max(0, Math.min(tMax, t)); touched = true;
+    virtualT = t;
+    if (live()) video.currentTime = Math.max(0, t - offset);
+    refresh();
+  }
+  function tick(ts) {
+    if (!playing || live()) return;
+    if (lastTick !== null) virtualT += (ts - lastTick) / 1000;
+    lastTick = ts;
+    if (virtualT >= tMax) { virtualT = tMax; setPlaying(false); }
+    refresh();
+    if (playing) requestAnimationFrame(tick);
+  }
+  function setPlaying(p) {
+    playing = p; touched = touched || p;
+    var btn = document.getElementById("play");
+    btn.textContent = p ? "❚❚" : "▶"; btn.setAttribute("aria-label", p ? "Pause" : "Play");
+    if (live()) { if (p) { var pr = video.play(); if (pr && pr.catch) pr.catch(function () { setPlaying(false); }); } else video.pause(); }
+    else if (p) { if (virtualT >= tMax) virtualT = 0; lastTick = null; requestAnimationFrame(tick); }
+  }
+  var scrub = document.getElementById("scrub");
+  scrub.max = String(tMax || 1);
+  document.getElementById("t-end").textContent = clock(tMax);
+  function refresh() {
+    var t = now();
+    scrub.value = String(t);
+    document.getElementById("t-now").textContent = clock(t);
+    charts.forEach(function (c) { c.draw(); });
+  }
+  document.getElementById("play").addEventListener("click", function () { setPlaying(!playing); });
+  scrub.addEventListener("input", function () { seek(Number(scrub.value)); });
+  var track = document.getElementById("track");
+  (D.steps || []).forEach(function (s) {
+    if (!tMax) return;
+    var b = document.createElement("button");
+    b.type = "button"; b.className = "tick"; b.title = s.name + " (" + clock(s.startS) + ")";
+    b.setAttribute("aria-label", "Jump to step " + s.name);
+    b.style.left = (s.startS / tMax * 100) + "%";
+    b.addEventListener("click", function () { seek(s.startS); });
+    track.appendChild(b);
+  });
+  if (video) {
+    ["timeupdate", "seeked"].forEach(function (ev) { video.addEventListener(ev, refresh); });
+    video.addEventListener("ended", function () { setPlaying(false); });
+    // A report opened away from its folder (or from an e-mail) cannot find the video: offer a
+    // file picker instead, like the original report. The file stays in this browser.
+    var broken = function () {
+      // Some servers abort a range request and still deliver the video: only a video that
+      // stays unplayable counts as missing.
+      setTimeout(function () {
+        if (video.readyState >= 1 || !video.error) return;
+        document.getElementById("video-pick").hidden = false;
+        document.getElementById("video-hint").hidden = true;
+      }, 800);
+    };
+    var usable = function () {
+      document.getElementById("video-pick").hidden = true;
+      document.getElementById("video-hint").hidden = false;
+    };
+    video.addEventListener("error", broken);
+    ["loadedmetadata", "loadeddata", "canplay"].forEach(function (ev) { video.addEventListener(ev, usable); });
+    video.addEventListener("loadedmetadata", function () {
+      if (video.currentTime === 0) video.currentTime = 0.001;  // show the first frame
+    });
+    if (video.readyState >= 1) { usable(); if (video.currentTime === 0) video.currentTime = 0.001; }
+    else if (video.error) broken();
+    var useFile = function (f) {
+      if (!f || !/^video\/|\.(mp4|m4v|mov|webm)$/i.test(f.type || f.name)) return;
+      video.src = URL.createObjectURL(f);
+      usable();
+    };
+    document.getElementById("video-file").addEventListener("change", function (e) {
+      useFile(e.target.files && e.target.files[0]);
+    });
+    document.addEventListener("dragover", function (e) { e.preventDefault(); });
+    document.addEventListener("drop", function (e) {
+      e.preventDefault();
+      useFile(e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]);
+    });
+    // The video stored inside the report: decoded once into a local (blob) URL, so it plays even
+    // where a sibling file cannot be reached (an e-mailed copy, an app's preview pane).
+    var embedded = document.getElementById("video-data");
+    if (embedded) {
+      try {
+        var raw = atob(embedded.textContent.replace(/\s+/g, ""));
+        var bytes = new Uint8Array(raw.length);
+        for (var i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+        video.src = URL.createObjectURL(new Blob([bytes], { type: embedded.getAttribute("data-type") || "video/mp4" }));
+      } catch (err) {
+        video.src = video.getAttribute("data-file");
+      }
+    }
+  }
+  document.addEventListener("click", function (e) {
+    var el = e.target.closest && e.target.closest(".seek");
+    if (el) seek(Number(el.getAttribute("data-t")));
+  });
+
+  // ---- Charts
   function vline(ctx, area, x, color, width) {
     ctx.save(); ctx.strokeStyle = color; ctx.lineWidth = width;
     ctx.beginPath(); ctx.moveTo(x, area.top); ctx.lineTo(x, area.bottom); ctx.stroke(); ctx.restore();
   }
-
-  // Step markers, the video cursor and the hover crosshair, drawn over every chart.
+  // Step markers, the playback cursor and the hover crosshair, drawn over every chart.
   var overlay = {
     id: "overlay",
     afterDatasetsDraw: function (chart) {
@@ -444,24 +837,21 @@ try { var t = localStorage.getItem("ios-perf-theme"); if (t === "light" || t ===
         ctx.save(); ctx.fillStyle = css("--ink-2"); ctx.font = "11px system-ui, sans-serif";
         ctx.fillText(s.name, x + 3, area.top + 10); ctx.restore();
       });
-      if (video && !isNaN(video.currentTime) && (video.currentTime > 0 || !video.paused)) {
-        var t = video.currentTime + D.videoOffsetS;
+      var t = now();
+      if (touched || t > 0) {
         if (t >= xs.min && t <= xs.max) vline(ctx, area, xs.getPixelForValue(t), css("--cursor"), 1.5);
       }
       var active = chart.tooltip && chart.tooltip.getActiveElements();
       if (active && active.length) vline(ctx, area, active[0].element.x, css("--axis"), 1);
     }
   };
-
   function points(key) {
     var ys = D.chart[key] || [];
     return D.chart.t.map(function (x, i) { return { x: x, y: ys[i] === undefined ? null : ys[i] }; });
   }
-
   function make(spec) {
     var el = document.getElementById("chart-" + spec.id);
     if (!el) return;
-    var tMax = D.chart.t.length ? D.chart.t[D.chart.t.length - 1] : 0;
     var chart = new Chart(el, {
       type: "line",
       data: {
@@ -469,7 +859,7 @@ try { var t = localStorage.getItem("ios-perf-theme"); if (t === "light" || t ===
           return {
             label: s.label, data: points(s.key), unit: spec.unit,
             borderColor: css(s.var), backgroundColor: css(s.var), colorVar: s.var,
-            borderWidth: 2, pointRadius: 0, pointHoverRadius: 4, tension: 0,
+            borderWidth: 1.5, pointRadius: 0, pointHoverRadius: 3, tension: 0,
             spanGaps: spec.spanGaps, borderJoinStyle: "round", borderCapStyle: "round"
           };
         })
@@ -479,8 +869,8 @@ try { var t = localStorage.getItem("ios-perf-theme"); if (t === "light" || t ===
         interaction: { mode: "index", intersect: false, axis: "x" },
         scales: {
           x: { type: "linear", min: 0, max: tMax,
-               ticks: { callback: clock, maxTicksLimit: 7, color: css("--ink-2"), font: { size: 11 } },
-               grid: { color: css("--grid") }, border: { color: css("--axis") } },
+               ticks: { callback: clock, maxTicksLimit: 8, color: css("--ink-2"), font: { size: 11 } },
+               grid: { display: false }, border: { color: css("--axis") } },
           y: { beginAtZero: true,
                ticks: { maxTicksLimit: 5, color: css("--ink-2"), font: { size: 11 } },
                grid: { color: css("--grid") }, border: { display: false } }
@@ -492,36 +882,111 @@ try { var t = localStorage.getItem("ios-perf-theme"); if (t === "light" || t ===
               title: function (items) { return items.length ? clock(items[0].parsed.x) : ""; },
               label: function (item) {
                 return " " + item.dataset.label + ": " + fmt(item.parsed.y, 2) +
-                  (item.parsed.y === null ? "" : " " + item.dataset.unit);
+                  (item.parsed.y === null || !item.dataset.unit ? "" : " " + item.dataset.unit);
               }
             }
           }
         },
-        onClick: function (evt, els, c) {
-          if (!video) return;
-          var x = c.scales.x.getValueForPixel(evt.x);
-          video.currentTime = Math.max(0, x - D.videoOffsetS);
-          charts.forEach(function (ch) { ch.draw(); });
-        }
+        onClick: function (evt, els, c) { seek(c.scales.x.getValueForPixel(evt.x)); }
       },
       plugins: [overlay]
     });
     charts.push(chart);
   }
-
   D.charts.forEach(function (spec) { if (spec.available) make(spec); });
+  refresh();
 
+  // ---- Network log: search, filters, sorting, pages
+  var rows = D.requests || [];
+  var tbody = document.getElementById("net-rows");
+  if (tbody) {
+    var state = { q: "", errors: false, type: "", key: "at", dir: 1, page: 0, size: 50 };
+    var maxD = rows.reduce(function (m, r) { return Math.max(m, r.d || 0); }, 0) || 1;
+    var esc = function (s) { return String(s === null || s === undefined ? "" : s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); };
+    var size = function (b) {
+      if (b === null || b === undefined) return "–";
+      if (b < 1000) return b + " B";
+      if (b < 1e6) return (b / 1000).toFixed(1) + " KB";
+      return (b / 1e6).toFixed(2) + " MB";
+    };
+    var dur = function (ms) { return ms === null || ms === undefined ? "–" : ms < 1000 ? Math.round(ms) + " ms" : (ms / 1000).toFixed(2).replace(/\.?0+$/, "") + " s"; };
+    function filtered() {
+      var q = state.q.toLowerCase();
+      var out = rows.filter(function (r) {
+        if (state.errors && !r.f) return false;
+        if (state.type && r.t !== state.type) return false;
+        if (q && (r.n + " " + r.p + " " + r.h + " " + r.m + " " + r.s).toLowerCase().indexOf(q) < 0) return false;
+        return true;
+      });
+      var k = state.key, d = state.dir;
+      out.sort(function (a, b) {
+        var x = a[k], y = b[k];
+        if (x === null || x === undefined) return 1;
+        if (y === null || y === undefined) return -1;
+        return (typeof x === "string" ? x.localeCompare(y) : x - y) * d;
+      });
+      return out;
+    }
+    function render() {
+      var list = filtered(), pages = Math.max(1, Math.ceil(list.length / state.size));
+      state.page = Math.min(state.page, pages - 1);
+      var from = state.page * state.size, part = list.slice(from, from + state.size);
+      tbody.innerHTML = part.length ? part.map(function (r) {
+        var cls = r.f ? "bad" : (D.slowMs && r.d > D.slowMs ? "slow" : "");
+        return "<tr><td><div class=\"name\">" + esc(r.n) + "</div><div class=\"where\"><span class=\"method\">" + esc(r.m) +
+          "</span>" + (r.sec ? "<span aria-label=\"HTTPS\" title=\"HTTPS\">🔒</span>" : "") + esc(r.h) + "</div></td>" +
+          "<td class=\"n" + (r.f ? " st-bad" : "") + "\">" + (r.s === null ? "–" : esc(r.s)) + "</td>" +
+          "<td>" + esc(r.t) + "</td><td class=\"n\">" + size(r.b) + "</td>" +
+          "<td class=\"dur\">" + dur(r.d) + "<div class=\"track\"><div class=\"fill " + cls + "\" style=\"width:" +
+          Math.max(2, (r.d || 0) / maxD * 100) + "%\"></div></div></td>" +
+          "<td class=\"n\">" + (r.at === null ? "–" : "<button type=\"button\" class=\"seek\" data-t=\"" + r.at + "\">" + clock(r.at) + "</button>") + "</td></tr>";
+      }).join("") : "<tr><td colspan=\"6\" class=\"muted\">No requests match.</td></tr>";
+      document.getElementById("net-showing").textContent = list.length
+        ? "Showing " + (from + 1) + " to " + (from + part.length) + " of " + list.length + " results" : "";
+      var pg = document.getElementById("net-pages"), html = [];
+      var btn = function (label, page, opts) {
+        return "<button type=\"button\" data-page=\"" + page + "\"" + (opts || "") + ">" + label + "</button>";
+      };
+      html.push(btn("‹", state.page - 1, state.page === 0 ? " disabled aria-label=\"Previous page\"" : " aria-label=\"Previous page\""));
+      var lo = Math.max(0, Math.min(state.page - 2, pages - 5)), hi = Math.min(pages, lo + 5);
+      for (var i = lo; i < hi; i++) html.push(btn(String(i + 1), i, i === state.page ? " aria-current=\"page\"" : ""));
+      html.push(btn("›", state.page + 1, state.page >= pages - 1 ? " disabled aria-label=\"Next page\"" : " aria-label=\"Next page\""));
+      pg.innerHTML = html.join("");
+      document.querySelectorAll(".netlog thead th").forEach(function (th) {
+        th.setAttribute("aria-sort", th.getAttribute("data-sort") === state.key ? (state.dir > 0 ? "ascending" : "descending") : "none");
+      });
+    }
+    document.getElementById("net-search").addEventListener("input", function (e) { state.q = e.target.value; state.page = 0; render(); });
+    document.getElementById("net-errors").addEventListener("change", function (e) { state.errors = e.target.checked; state.page = 0; render(); });
+    document.getElementById("net-type").addEventListener("change", function (e) { state.type = e.target.value; state.page = 0; render(); });
+    document.getElementById("net-size").addEventListener("change", function (e) { state.size = Number(e.target.value); state.page = 0; render(); });
+    document.getElementById("net-pages").addEventListener("click", function (e) {
+      var b = e.target.closest("button"); if (!b || b.disabled) return;
+      state.page = Number(b.getAttribute("data-page")); render();
+    });
+    document.querySelectorAll(".netlog thead th").forEach(function (th) {
+      th.tabIndex = 0;
+      var sortBy = function () {
+        var k = th.getAttribute("data-sort");
+        if (state.key === k) state.dir = -state.dir; else { state.key = k; state.dir = (k === "d" || k === "b") ? -1 : 1; }
+        render();
+      };
+      th.addEventListener("click", sortBy);
+      th.addEventListener("keydown", function (e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); sortBy(); } });
+    });
+    render();
+  }
+
+  // ---- Light/dark: follows the system until the viewer picks one; the pick is kept in this browser.
   function recolor() {
     charts.forEach(function (c) {
       c.data.datasets.forEach(function (ds) { ds.borderColor = ds.backgroundColor = css(ds.colorVar); });
-      ["x", "y"].forEach(function (a) {
-        c.options.scales[a].ticks.color = css("--ink-2"); c.options.scales[a].grid.color = css("--grid");
-      });
+      ["x", "y"].forEach(function (a) { c.options.scales[a].ticks.color = css("--ink-2"); });
+      c.options.scales.y.grid.color = css("--grid");
       c.options.scales.x.border.color = css("--axis");
       c.update("none");
     });
   }
-  // Light/dark: follows the system until the viewer picks one; the pick is kept in this browser.
   var root = document.documentElement, toggle = document.getElementById("theme-toggle");
   var mq = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
   function isDark() {
@@ -530,7 +995,7 @@ try { var t = localStorage.getItem("ios-perf-theme"); if (t === "light" || t ===
   }
   function label() {
     var dark = isDark();
-    toggle.textContent = dark ? "\u2600 Light mode" : "\u263E Dark mode";
+    toggle.textContent = dark ? "☀ Light mode" : "☾ Dark mode";
     toggle.setAttribute("aria-label", dark ? "Switch to light mode" : "Switch to dark mode");
   }
   if (toggle) {
@@ -544,11 +1009,6 @@ try { var t = localStorage.getItem("ios-perf-theme"); if (t === "light" || t ===
     });
   }
   if (mq && mq.addEventListener) mq.addEventListener("change", function () { if (toggle) label(); recolor(); });
-  if (video) {
-    ["timeupdate", "seeked"].forEach(function (ev) {
-      video.addEventListener(ev, function () { charts.forEach(function (c) { c.draw(); }); });
-    });
-  }
 })();
 </script>
 </body>

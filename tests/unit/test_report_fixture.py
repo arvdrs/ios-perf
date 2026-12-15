@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
@@ -42,11 +43,15 @@ def test_report_is_self_contained(html: str) -> None:
     assert not re.search(r"<link[^>]+href=", html)
     # Nothing is loaded from the network: no remote src/href on any element.
     assert not re.search(r"""(src|href)=["']https?://""", html)
-    assert 'src="video.mp4"' in html
+    # The 7 MB video is stored inside the report, so it plays wherever the file is opened.
+    assert 'id="video-data" data-type="video/mp4"' in html
+    assert 'data-file="video.mp4"' in html
 
 
 def test_sections_in_order(html: str) -> None:
-    ids = ["header", "conclusion", "limits", "steps", "charts", "launch", "network",
+    # BrowserStack's order (audits, app size and launch, metric charts, network log,
+    # diagnostic logs), with our limits table and steps after the audits.
+    ids = ["header", "conclusion", "limits", "steps", "launch", "charts", "network",
            "diagnostics", "conditions"]  # fmt: skip
     positions = [html.index(f'id="{i}"') for i in ids]
     assert positions == sorted(positions)
@@ -54,7 +59,7 @@ def test_sections_in_order(html: str) -> None:
 
 
 def test_launch_not_measured(html: str) -> None:
-    launch = html[html.index('id="launch"') : html.index('id="network"')]
+    launch = html[html.index('id="launch"') : html.index('id="charts"')]
     assert "Not measured" in launch
     assert "0 ms" not in launch
     assert "Pass" not in launch
@@ -106,3 +111,12 @@ def test_comparison_section(built: ReportContext, tmp_path: Path) -> None:
     assert ctx.comparison
     assert all(r.verdict in ("same", "not_comparable") for r in ctx.comparison)
     assert 'id="comparison"' in (other / "report.html").read_text(encoding="utf-8")
+
+
+def test_every_metric_section_has_its_chart(html: str) -> None:
+    for chart in ("fps", "memory", "cpu", "devmem", "temp", "battery", "disk", "network"):
+        assert f'id="chart-{chart}"' in html, chart
+    assert "Not measured" in html[html.index("Energy impact (avg)") :][:2000]  # no gauge in BS
+    data = json.loads(html.split('id="report-data">', 1)[1].split("</script>", 1)[0])
+    assert len(data["requests"]) == 279
+    assert sum(r["f"] for r in data["requests"]) == 15

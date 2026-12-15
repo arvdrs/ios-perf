@@ -5,11 +5,13 @@ Only the video is referenced as a sibling file. Nothing is loaded from the netwo
 
 from __future__ import annotations
 
+import base64
 import math
 from datetime import datetime
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote, urlsplit
 
 import pandas as pd
 from jinja2 import Environment, FileSystemLoader, StrictUndefined, select_autoescape
@@ -19,31 +21,37 @@ from ios_perf.analysis.compare import SAME_WITHIN_PCT
 from ios_perf.reports.context import NOT_MEASURED, ReportContext, fmt_bytes, fmt_clock, fmt_num
 
 FILENAME = "report.html"
+#: Videos up to this size are stored inside report.html (base64), so the report plays its video
+#: wherever it is opened. Bigger ones stay a sibling file, to keep the report light.
+EMBED_VIDEO_MAX_BYTES = 25 * 1024 * 1024
 _PKG = files("ios_perf.reports")
 
-#: Chart cards in display order. ``series[].key`` refers to ReportContext.chart.
+#: Charts, by id; each sits in its metric's section. ``series[].key`` refers to ReportContext.chart.
 CHART_SPECS: tuple[dict[str, Any], ...] = (
-    {"id": "cpu", "title": "App CPU", "unit": "%",
-     "series": [{"key": "cpu", "label": "CPU", "var": "--series-1"}]},
-    {"id": "memory", "title": "Memory (physFootprint)", "unit": "MB", "sub": "MB",
-     "series": [{"key": "memory", "label": "Footprint", "var": "--series-1"}]},
-    {"id": "fps", "title": "Frames per second", "unit": "fps",
-     "sub": "Idle seconds show as 0; the headline FPS leaves them out",
-     "series": [{"key": "fps", "label": "FPS", "var": "--series-1"}]},
-    {"id": "network", "title": "Network", "unit": "KB", "sub": "KB per second",
-     "series": [{"key": "netRx", "label": "Download", "var": "--series-1"},
-                {"key": "netTx", "label": "Upload", "var": "--series-2"}]},
-    {"id": "temp", "title": "Temperature", "unit": "°C", "sub": "°C (battery sensor)",
-     "series": [{"key": "temp", "label": "Temperature", "var": "--series-1"}]},
-    {"id": "energy", "title": "Energy impact (app)", "unit": "",
-     "sub": "Xcode's energy-impact score per second, not mAh",
+    {"id": "fps", "unit": "fps", "sub": "Frames per second (idle seconds show as 0)",
+     "series": [{"key": "fps", "label": "Frames per second", "var": "--series-1"},
+                {"key": "slowFrames", "label": "Slow frames / second", "var": "--series-3"}]},
+    {"id": "memory", "unit": "MB", "sub": "MB (physFootprint)",
+     "series": [{"key": "memory", "label": "Memory", "var": "--series-1"}]},
+    {"id": "cpu", "unit": "%",
+     "series": [{"key": "cpu", "label": "CPU", "var": "--series-3"}]},
+    {"id": "devmem", "unit": "MB", "sub": "MB",
+     "series": [{"key": "devMem", "label": "Occupied memory", "var": "--series-2"}]},
+    {"id": "temp", "unit": "°C", "sub": "°C (battery sensor)",
+     "series": [{"key": "temp", "label": "Battery", "var": "--series-5"}]},
+    {"id": "battery", "unit": "mAh", "sub": "mAh consumed since the run started",
+     "series": [{"key": "battery", "label": "Battery usage", "var": "--series-3"}]},
+    {"id": "energy", "unit": "", "sub": "Energy-impact score per second (not mAh)",
      "series": [{"key": "energy", "label": "Total", "var": "--series-1"},
                 {"key": "energyDisplay", "label": "Display", "var": "--series-4"},
                 {"key": "energyCpu", "label": "CPU", "var": "--series-2"},
                 {"key": "energyNet", "label": "Network", "var": "--series-3"}]},
-    {"id": "battery", "title": "Battery consumed", "unit": "mAh",
-     "sub": "mAh since the run started",
-     "series": [{"key": "battery", "label": "Consumed", "var": "--series-1"}]},
+    {"id": "disk", "unit": "KB", "sub": "KB per second",
+     "series": [{"key": "diskRead", "label": "Disk read", "var": "--series-3"},
+                {"key": "diskWrite", "label": "Disk write", "var": "--series-5"}]},
+    {"id": "network", "unit": "KB", "sub": "KB per second",
+     "series": [{"key": "netTx", "label": "Data upload", "var": "--series-3"},
+                {"key": "netRx", "label": "Data download", "var": "--series-5"}]},
 )  # fmt: skip
 
 #: (label, timeseries column, aggregation) for the 10-second data table.
@@ -116,18 +124,64 @@ def _chart_cards(ctx: ReportContext) -> list[dict[str, Any]]:
         available = any(ctx.chart.get(s["key"]) for s in spec["series"])
         sub = spec.get("sub", spec["unit"])
         if spec["id"] == "cpu":
-            sub = f"% of CPU, normalization: {ctx.result.report.cpu.normalization}"
+            sub = f"% of CPU ({ctx.result.report.cpu.normalization})"
         cards.append(
             {
                 **spec,
                 "sub": sub,
                 "available": available,
-                "legend": spec["series"] if len(spec["series"]) > 1 else [],
+                "legend": spec["series"],
                 # Bridge short sampling gaps; slow sensors (battery, temperature) sample ~2 s.
                 "spanGaps": 5 if spec["id"] in ("temp", "battery") else 3,
             }
         )
     return cards
+
+
+def _mime_type(mime: str | None) -> str:
+    """ "application/json; charset=utf-8" -> "json" (BrowserStack's request-type labels)."""
+    if not mime:
+        return ""
+    sub = mime.split(";")[0].strip().lower().split("/")[-1]
+    return sub[2:] if sub.startswith("x-") else sub
+
+
+def _request_name(url: str) -> str:
+    """Last path segment, or the host for "/". Never the query string (it can carry tokens)."""
+    parts = urlsplit(url)
+    segment = parts.path.rstrip("/").rsplit("/", 1)[-1]
+    return unquote(segment) or parts.hostname or url.split("?")[0]
+
+
+def _request_rows(ctx: ReportContext, start: datetime | None) -> list[dict[str, Any]]:
+    """Requests for the network log table (compact keys; URLs without query strings)."""
+    rows = []
+    for q in ctx.requests:
+        at = None
+        if q.started and start is not None:
+            try:
+                t = datetime.fromisoformat(q.started.replace("Z", "+00:00"))
+                if t.tzinfo is None and start.tzinfo is not None:
+                    t = t.replace(tzinfo=start.tzinfo)
+                at = round((t - start).total_seconds(), 2)
+            except ValueError:
+                at = None
+        rows.append(
+            {
+                "n": _request_name(q.url),
+                "p": q.path,
+                "m": q.method,
+                "h": q.host,
+                "sec": q.url.lower().startswith("https:") or q.method == "CONNECT",
+                "s": q.status,
+                "t": _mime_type(q.mime_type),
+                "b": q.response_bytes,
+                "d": None if q.time_ms is None else round(q.time_ms, 1),
+                "at": at,
+                "f": q.failed,
+            }
+        )
+    return rows
 
 
 def _data_table(df: pd.DataFrame, bucket_s: int = 10) -> dict[str, Any]:
@@ -168,7 +222,23 @@ def _availability(ctx: ReportContext) -> list[tuple[str, bool | str]]:
     ]
 
 
-def render_html(ctx: ReportContext) -> str:
+def _embedded_video(ctx: ReportContext) -> tuple[str, str]:
+    """(base64, MIME type) of the run's video when it is small enough to embed, else ("", "")."""
+    name = ctx.result.artifacts.video
+    if not (ctx.result.availability.video and name):
+        return "", ""
+    path = ctx.results_dir / name
+    try:
+        if not path.is_file() or path.stat().st_size > EMBED_VIDEO_MAX_BYTES:
+            return "", ""
+        data = path.read_bytes()
+    except OSError:
+        return "", ""
+    kind = {".webm": "video/webm", ".mov": "video/quicktime"}.get(path.suffix.lower(), "video/mp4")
+    return base64.b64encode(data).decode("ascii"), kind
+
+
+def render_html(ctx: ReportContext, embed_video: bool = True) -> str:
     env = _environment()
     template = env.get_template("report.html.j2")
     chartjs = (_PKG / "vendor" / "chart.umd.min.js").read_text(encoding="utf-8")
@@ -180,6 +250,8 @@ def render_html(ctx: ReportContext) -> str:
             start = datetime.fromisoformat(ctx.result.startTime.replace("Z", "+00:00"))
         except ValueError:
             start = None
+    requests = _request_rows(ctx, start)
+    t = ctx.chart.get("t") or []
     payload = {
         "chart": ctx.chart,
         "charts": [
@@ -187,10 +259,21 @@ def render_html(ctx: ReportContext) -> str:
         ],
         "steps": [{"name": s.name, "startS": s.startS} for s in ctx.steps],
         "videoOffsetS": ctx.result.artifacts.videoOffsetS,
+        "durationS": max([*t[-1:], ctx.result.durationS or 0]),
+        "requests": requests,
+        "slowMs": ctx.network.slow_threshold_ms if ctx.network else None,
     }
+    types = sorted({str(q["t"]) for q in requests if q["t"]})
+    video_b64, video_type = _embedded_video(ctx) if embed_video else ("", "")
     return template.render(
         ctx=ctx,
-        charts=cards,
+        charts={c["id"]: c for c in cards},
+        audit={a.key: a for a in ctx.audits},
+        defs=dict(ctx.definitions),
+        request_types=types,
+        video_b64=video_b64,
+        video_type=video_type,
+        transferred_bytes=sum(q.response_bytes or 0 for q in ctx.requests),
         table=_data_table(ctx.timeseries),
         availability=_availability(ctx),
         launch_status=launch_row.status if launch_row else "not_measured",

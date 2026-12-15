@@ -390,24 +390,34 @@ out of public mirrors (or replace with a synthetic fixture).
 
 ## 10. Report requirements (`report.html`)
 
-Single self-contained file (inline CSS/JS/data; video referenced as a sibling file).
+Single self-contained file (inline CSS/JS/data). **Decided 2026-12-15:** the video is stored inside
+`report.html` (base64, played from a local blob URL) when it is ≤ 25 MB (`html.EMBED_VIDEO_MAX_BYTES`),
+because a sibling `video.mp4` does not load when the report is opened on its own (an e-mailed copy, an
+app's preview pane). Bigger videos stay a sibling file; the report then offers a file picker /
+drag-and-drop if the file is missing.
 Chart.js **4.6.3** is vendored at `src/ios_perf/reports/vendor/` (MIT, npm integrity hash in its
 README) and inlined; never load it from a CDN. `report.html` and `summary.docx` both render from
 `reports/context.py` + `reports/narrative.py`, so their numbers and wording agree.
 URLs are shown without query strings (they can carry tokens). Memory growth ≥ 50 % is listed as a
 top issue (`narrative.MEMORY_GROWTH_ISSUE_PCT`).
-Sections, in order:
-1. Header: app, version, device, iOS, date, duration, mode, tool version
-2. Conclusion: pass / fail / not-measured counts; top issues in plain language
-3. Results against limits (threshold table with status colours)
-4. Per-step table: duration, CPU p90, memory peak, FPS (active), slow frames, network, requests, load time
-5. Charts over time with step markers, synced to the video player (click chart → seek video):
-   CPU, memory, FPS, network, temperature, battery
-6. App launch: cold/warm samples, p50/p90
-7. Network: requests, failures, slowest 10, largest 10, busiest hosts
-8. Diagnostics: app errors from syslog (deduplicated), crash reports
-9. Test conditions and metric definitions
-10. (When a baseline is given) comparison table with deltas
+Layout (decided 2026-12-15): follows the BrowserStack report the team uses: dark top bar, the run's
+video in a sticky left column, a player bar (play, scrubber with step ticks) along the bottom that
+moves a cursor across every chart; clicking a chart, a step start, a request or an error time seeks
+there. Without a playable video the player drives a timer. Our own branding only (no BrowserStack name or assets).
+Sections, in order (ids in brackets):
+1. Header [header]: app, version, device, iOS, date, duration, mode, tool version
+2. Conclusion [conclusion]: Issues Detected (top issues in plain language), Passed Audits, Not Measured, summary
+3. Results against limits [limits] (threshold table with status colours)
+4. Per-step table [steps]: duration, CPU p90, memory peak, FPS (active), slow frames, frozen/hangs, network, energy, requests, load time
+5. App size and App launch [launch]: headline numbers, cold/warm samples, p50/p90
+6. Metric sections [charts], each with headline numbers (coloured by threshold status, ⓘ = definition)
+   and its chart with step markers: UI rendering (FPS + slow frames/s), memory, CPU, device memory,
+   temperature, battery & power (battery mAh + energy impact), disk, network data
+7. Network logs [network]: totals, searchable / sortable / paged request list (errors only, type filter,
+   raw HAR download), busiest hosts
+8. Diagnostic logs [diagnostics]: app errors from syslog (deduplicated), crash reports, log downloads
+9. Test conditions and metric definitions [conditions]
+10. (When a baseline is given) comparison table with deltas [comparison]
 
 Must open offline in any browser. Must render the BrowserStack fixture via the importer
 (this is the first acceptance test of the report).
