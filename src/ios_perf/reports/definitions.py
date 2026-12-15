@@ -41,8 +41,18 @@ METRIC_DEFINITIONS: tuple[tuple[str, str], ...] = (
         "previous one while the screen was animating (gap under 700 ms, next to a full-rate "
         "frame); the first frame after a pause is not counted. Device-wide, like FPS.",
     ),
-    ("Frozen frame", "No new frame for ≥ 700 ms while the screen should be changing."),
-    ("Hang", "UI frozen for ≥ 2 s during an active step."),
+    (
+        "Frozen frame",
+        "No new frame for ≥ 700 ms while a finger was moving on the screen (dragging or "
+        "scrolling), when the screen should be changing. Freezes after a tap or a flick, once the "
+        "finger is lifted, cannot be told apart from an idle screen and are not counted. "
+        "Frozen frame % = frozen frames / all frames. Not measured when nobody dragged.",
+    ),
+    (
+        "Hang",
+        "No new frame for ≥ 2 s while a finger was moving on the screen (each hang is also a "
+        "frozen frame). Same limits as frozen frames.",
+    ),
     (
         "Memory growth",
         "Mean footprint over the last 60 s vs the first 60 s of the scenario (launch timing "

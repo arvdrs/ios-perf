@@ -201,7 +201,7 @@ try { var t = localStorage.getItem("ios-perf-theme"); if (t === "light" || t ===
   {% if ctx.steps %}
   <div class="scroll">
   <table>
-    <thead><tr><th>Step</th><th class="n">Start</th><th class="n">Duration</th><th class="n">CPU p90</th><th class="n">Memory peak</th><th class="n">FPS (active)</th><th class="n">Slow frames</th><th class="n">Down / up</th><th class="n">Requests</th><th class="n">Load time</th></tr></thead>
+    <thead><tr><th>Step</th><th class="n">Start</th><th class="n">Duration</th><th class="n">CPU p90</th><th class="n">Memory peak</th><th class="n">FPS (active)</th><th class="n">Slow frames</th><th class="n">Frozen / hangs</th><th class="n">Down / up</th><th class="n">Requests</th><th class="n">Load time</th></tr></thead>
     <tbody>
     {% for s in ctx.steps %}
       <tr>
@@ -212,6 +212,7 @@ try { var t = localStorage.getItem("ios-perf-theme"); if (t === "light" || t ===
         <td class="n">{{ s.memPeakMb | num(1, "MB") | nm }}</td>
         <td class="n">{{ s.fpsActiveAvg | num(1) | nm }}</td>
         <td class="n">{{ s.slowFramePct | num(2, "%") | nm }}</td>
+        <td class="n">{% if s.frozenFrames is none %}<span class="nm">Not measured</span>{% else %}{{ s.frozenFrames }} / {{ s.hangs or 0 }}{% endif %}</td>
         <td class="n">{{ s.netRxKb | num(1) | nm }} / {{ s.netTxKb | num(1, "KB") | nm }}</td>
         <td class="n">{{ s.requests | num(0) | nm }}</td>
         <td class="n">{{ s.loadTimeMs | num(0, "ms") | nm }}</td>

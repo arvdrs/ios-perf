@@ -56,6 +56,7 @@ to them with **pymobiledevice3** (open source, works on macOS, Linux and Windows
 | Disk read / write | DVT `sysmontap`, per process byte counters | Store deltas per sample |
 | FPS, frames | DVT graphics instrument (Core Animation FPS) | Device-wide: app must be foreground |
 | Slow frames | DVT kdebug trace (`CoreProfileSessionTap`) of the display pipeline (class 0x31, subclass 0x80): event `0x318001d4` bursts once per frame drawn | Device-wide; ~500 events/s. Event identified on iOS 27.2.1, not named by Apple: an empty `slow_frames` on another iOS means it changed. Only one kdebug session per device (not with Instruments open) |
+| Frozen frames, hangs | Same kdebug session, plus HID input (class 0x05, subclass 0x23): event `0x05238080` with arg1 = 11 (digitizer) is a touch, ~130/s while a finger moves, ~1 per 0.8 s while it rests | Only seen **while a finger drags** (decided 2026-12-15): a frame gap alone cannot tell a freeze from an idle screen |
 | Network up/down per app | DVT network monitor, per process | |
 | API calls, response times, HAR | **mitmproxy** (`mitmdump --set hardump`) on the host's LAN address, port 8080; iPhone Wi-Fi proxy + trusted CA | Needs a build without certificate pinning. Device-wide: includes iOS and other apps' traffic. `network.har` is sanitized before it is kept: credential headers, cookies, secret-named or token-like query values (also in Location/Referer) redacted, bodies removed. No requests → `har` not measured, with the reason from the proxy's connection log |
 | Battery mAh, capacity, current, voltage, temperature | Diagnostics service, battery registry | Phone must **not** be charging during a run |
@@ -217,7 +218,7 @@ cpu_pct, threads, ctx_switches,
 mem_footprint_mb, mem_anon_mb, mem_compressed_mb, mem_purgeable_mb, mem_resident_mb,
 dev_mem_used_mb, dev_mem_free_mb,
 disk_read_kb, disk_write_kb,
-fps, frames, slow_frames,
+fps, frames, slow_frames, frozen_frames, hangs, drag_s,
 net_rx_kb, net_tx_kb,
 battery_mah, battery_pct, current_ma, voltage_mv, temp_c
 ```
@@ -239,9 +240,13 @@ Missing values are empty, never 0 (0 means measured zero).
 - `fps` / `frames` are device-wide (Core Animation). `slow_frames` (our runs, decided 2026-12-15) comes
   from the frame trace, per frame, filled (0 or more) for every second the trace ran; the slow-frame %
   divides it by the graphics `frames` of active seconds (the two counts agree within ~3 %).
+- `frozen_frames` / `hangs` (our runs): counted in the second where the stall began; `drag_s`: seconds
+  a finger was moving on the screen. All three are filled (0 or more) while the frame trace runs.
+  With no drag time, frozen frames and hangs are **not measured** (`Frames.dragSeconds` says why).
+  Frozen frame % = frozen frames / all graphics `frames`.
 - Disk and network units are decimal: 1 KB = 1000 bytes, 1 MB = 1000 KB (BrowserStack's convention,
   so the copied thresholds keep their meaning).
-- Binning to 1 s: counters (disk, network, frames, slow_frames) are summed, levels averaged. A source
+- Binning to 1 s: counters (disk, network, frames, slow_frames, frozen_frames, hangs, drag_s) are summed, levels averaged. A source
   sampling slightly slower than 1 Hz (BrowserStack: ~1.1 s) leaves some seconds empty; that is
   expected and shown as empty, not interpolated.
 
@@ -310,8 +315,8 @@ compared with the same code (`importers/browserstack.py` maps their JSON into th
 | Active second | A second in which the screen rendered at least 1 frame per second (fps ≥ 1), or a screenshot diff. A sample with fps < 1 but a stray frame (counter covering several seconds) is idle. |
 | Idle second | No screen change. Excluded from FPS averages (BrowserStack includes them, which deflates its average). |
 | Slow frame % | Share of active-second frames rendered slower than 16.67 ms (BrowserStack definition). Our runs: a frame is slow when it came > 20 ms after the previous one while the screen was animating (gap < 700 ms and a neighbouring gap ≤ 20 ms), so the first frame after a pause and isolated updates (cursor blink) are not counted; a steady < 50 fps animation counts only at its edges. Constants in `collectors/frames.py`. |
-| Frozen frame | No new frame for ≥ 700 ms while the screen should be changing. |
-| Hang | UI frozen ≥ 2 s during an active step. |
+| Frozen frame | No new frame for ≥ 700 ms while the screen should be changing. Our runs: while a finger keeps moving on the screen (touches < 50 ms apart, no break > 100 ms). Freezes after a tap or flick (finger lifted) are not seen. Frozen frame % = frozen / all frames. |
+| Hang | UI frozen ≥ 2 s. Our runs: no new frame for ≥ 2 s while a finger moves (also a frozen frame). |
 | Memory growth | Mean footprint over the last 60 s vs the first 60 s of the scenario (exclude launch timing phase); window shrinks to a quarter of the series for short runs. |
 | Battery consumed | Δ mAh between start and end with phone unplugged; % of full capacity. App share is an estimate. |
 | Screen load time | From step marker to the screen becoming stable (no visual change for 1 s), minus the stability window. |

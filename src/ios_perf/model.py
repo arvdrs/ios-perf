@@ -41,6 +41,9 @@ SAMPLE_COLUMNS: tuple[str, ...] = (
     "fps",
     "frames",
     "slow_frames",
+    "frozen_frames",
+    "hangs",
+    "drag_s",
     "net_rx_kb",
     "net_tx_kb",
     "battery_mah",
@@ -52,7 +55,16 @@ SAMPLE_COLUMNS: tuple[str, ...] = (
 
 #: Timeseries columns that hold whole numbers (written without a decimal point).
 INTEGER_COLUMNS: frozenset[str] = frozenset(
-    {"ts_ms", "elapsed_s", "threads", "ctx_switches", "frames", "slow_frames"}
+    {
+        "ts_ms",
+        "elapsed_s",
+        "threads",
+        "ctx_switches",
+        "frames",
+        "slow_frames",
+        "frozen_frames",
+        "hangs",
+    }
 )
 
 
@@ -168,6 +180,8 @@ class Frames(_Model):
     frozenFrames: int | None = None
     frozenFramePct: float | None = None
     hangs: int | None = None
+    #: Seconds a finger was moving on the screen: the time frozen frames and hangs could be seen.
+    dragSeconds: float | None = None
 
 
 class Network(_Model):
@@ -218,6 +232,7 @@ class Step(_Model):
     fpsActiveAvg: float | None = None
     slowFramePct: float | None = None
     frozenFrames: int | None = None
+    hangs: int | None = None
     netRxKb: float | None = None
     netTxKb: float | None = None
     requests: int | None = None

@@ -237,3 +237,28 @@ tool can use? Probes in a scratch folder (not committed); findings:
   never idles (auto-rotating banner, animated search hint, scrolling bank ticker: ~30 fps, active
   99/99 s), so the "still" step had 23 % slow; the tester's scroll (in the last step) ran at 45 fps
   with 12 % slow. No gaps or errors in the other collectors.
+
+## Touch-signal spike (2026-12-15, iOS 27.2.1)
+
+Goal: a "screen should be changing" signal for frozen frames and hangs. Frame gaps alone are not
+enough: on the 22 s app-switch recording (nothing froze) a 1355 ms gap between two animations had
+full-rate frames on both sides, so "gap ≥ 700 ms between smooth frames" would report a false freeze.
+
+* **Touches are visible in kdebug.** Event **`0x05238080`** (class 0x05 IOKit, subclass 0x23 HID)
+  with **arg1 = 11 (`kIOHIDEventTypeDigitizer`)** is logged in each process that receives the touch:
+  backboardd, SpringBoard and the foreground app (here Preferences), ~120–150 events/s while a finger
+  moves. Seven flicks on a still Settings list each gave a 0.07–0.14 s burst, at the start of a
+  scroll; frames continued alone during momentum scrolling. Other HID events (sensors) run at
+  ~4–10/s with other arg1 values.
+* Not yet known: whether a finger held still keeps sending events (no long burst was recorded).
+* Limitation for frozen frames: touch shows when the finger is moving, not when the screen should
+  respond to a tap or flick after the finger is lifted.
+* **A finger at rest:** after touch-down, ~1 digitizer event per 0.8 s (hold test, 6 s); moving
+  ~130/s. So "moving" = touches < 50 ms apart.
+* **Built 2026-12-15** in `collectors/frames.py` (same `frametrace` collector; kdebug filters now
+  display + HID; touches de-duplicated by arg0). Replays: the app-switch recording now gives 0 frozen
+  frames (no touch); the flick and hold recordings 0.66 s / 1.2 s of drag, 0 frozen. Live checks:
+  a 75 s Myntra run where nobody scrolled → 0 touches, frozen frames/hangs "Not measured"; a 15 s
+  drag through the tool's own reader → 1607 touches, 14.0 s drag, 774 frames, 0 frozen, 0 hangs.
+  Event volume while dragging: ~8.9k/s display + ~2.8k/s HID (vs ~500/s on a still screen).
+  A real freeze has not been observed yet.

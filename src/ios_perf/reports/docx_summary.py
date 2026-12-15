@@ -100,7 +100,10 @@ def build_docx(ctx: ReportContext) -> DocumentType:
                 f"Active / idle seconds: {fmt_num(rep.frames.activeSeconds, 0)} / "
                 f"{fmt_num(rep.frames.idleSeconds, 0)}",
                 f"Slow frames: {fmt_num(rep.frames.slowFramePct, 2, '%')}",
-                f"Frozen frames: {fmt_num(rep.frames.frozenFramePct, 2, '%')}",
+                f"Frozen frames: {fmt_num(rep.frames.frozenFrames, 0)} "
+                f"({fmt_num(rep.frames.frozenFramePct, 3, '%')}); hangs: "
+                f"{fmt_num(rep.frames.hangs, 0)}; while dragging for "
+                f"{fmt_num(rep.frames.dragSeconds, 1, 's')}",
             ],
         ),
         (

@@ -20,7 +20,7 @@ from ios_perf.reports.result_json import write_result
 from ios_perf.reports.timeseries import write_timeseries
 
 
-def _timeseries(n: int = 40) -> pd.DataFrame:
+def _timeseries(n: int = 40, drag: bool = False) -> pd.DataFrame:
     rows = []
     for i in range(n):
         active = 10 <= i < 30
@@ -41,12 +41,18 @@ def _timeseries(n: int = 40) -> pd.DataFrame:
                 "battery_mah": i * 0.1,
             }
         )
+        if drag:  # dragging from 10 s to 20 s; one freeze at 12 s that was also a hang
+            rows[-1].update(
+                drag_s=0.8 if 10 <= i < 20 else 0.0,
+                frozen_frames=1 if i == 12 else 0,
+                hangs=1 if i == 12 else 0,
+            )
     return pd.DataFrame(rows)
 
 
-def _package(root: Path, steps: list[Step] | None = None) -> Path:
+def _package(root: Path, steps: list[Step] | None = None, drag: bool = False) -> Path:
     root.mkdir(parents=True)
-    df = _timeseries()
+    df = _timeseries(drag=drag)
     result = Result(name="synthetic run", startTime="2023-11-14T22:13:20+00:00", durationS=40)
     result.report = report_from_timeseries(df)
     result.report.app_size.installedMb = 50
@@ -197,3 +203,26 @@ def test_diagnostics(tmp_path: Path) -> None:
     assert d.errors_by_process[0] == ("MyApp", 2)
     assert [c.name for c in d.crash_reports] == ["MyApp-2024.ips"]
     assert normalize_message("x 0xff 12") == "x <hex> <n>"
+
+
+def test_frozen_frames_and_hangs_in_report(tmp_path: Path) -> None:
+    steps = [Step(name="scroll", startS=10), Step(name="read", startS=20)]
+    pkg = _package(tmp_path / "run", steps, drag=True)
+    ctx = build_reports(pkg)
+    fr = ctx.result.report.frames
+    assert (fr.frozenFrames, fr.hangs, fr.dragSeconds) == (1, 1, 8.0)
+    assert fr.frozenFramePct == round(1 / 1200 * 100, 3)
+    scroll, read = ctx.result.steps
+    assert (scroll.frozenFrames, scroll.hangs) == (1, 1)
+    assert (read.frozenFrames, read.hangs) == (None, None)  # nobody dragged in it
+    assert any("hung 1 time" in issue for issue in ctx.top_issues)
+    html = (pkg / "report.html").read_text()
+    assert "Frozen / hangs" in html and ">1 / 1<" in html
+    assert "Frozen frames" in [a.name for a in ctx.audits if a.status == "pass"]  # 0.083 % < 0.1
+
+
+def test_frozen_frames_not_measured_without_dragging(tmp_path: Path) -> None:
+    ctx = build_reports(_package(tmp_path / "run"))
+    fr = ctx.result.report.frames
+    assert (fr.frozenFrames, fr.frozenFramePct, fr.hangs) == (None, None, None)
+    assert "Frozen frames" in [a.name for a in ctx.audits if a.status == "not_measured"]

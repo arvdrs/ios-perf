@@ -11,7 +11,8 @@ Collectors open their data channels through these helpers so pymobiledevice3 nam
 * ActivityTraceTap accepts an os_log predicate in its config, applied on the device: filtered to
   the app-launch subsystem it sends ~100 rows per launch instead of ~3000 log rows per second.
 * CoreProfileSessionTap (kdebug) filtered to the display pipeline sends ~500 events/s; one of them
-  marks every frame drawn (2026-12-15, see docs/device_notes.md "Frame-timing spike").
+  marks every frame drawn (2026-12-15, see docs/device_notes.md "Frame-timing spike"). The HID
+  subclass adds touch events (digitizer, ~130/s per receiving process while a finger moves).
 """
 
 from __future__ import annotations
@@ -271,14 +272,20 @@ async def screenshotter(dvt_conn: Any) -> AsyncIterator[Callable[[], Awaitable[b
             log.debug("closing a screenshot channel failed", exc_info=True)
 
 
-#: kdebug filter for the display pipeline: class 0x31 (DBG_IMG), subclass 0x80.
-DISPLAY_TRACE_FILTER = (0x31 << 24) | (0x80 << 16)
-#: kd_buf record: timestamp (mach ticks), args + thread id (skipped), debugid, cpu, unused.
-_KD_BUF = struct.Struct("<Q40xI12x")
+#: kdebug filters: the display pipeline (class 0x31 DBG_IMG, subclass 0x80) and HID input
+#: (class 0x05 DBG_IOKIT, subclass 0x23 DBG_IOHID).
+DISPLAY_TRACE_FILTERS = frozenset({(0x31 << 24) | (0x80 << 16), (0x05 << 24) | (0x23 << 16)})
+#: kd_buf record: timestamp (mach ticks), arg0, arg1, arg2 + arg3 + thread id (skipped), debugid,
+#: cpu and unused (skipped).
+_KD_BUF = struct.Struct("<QQQ24xI12x")
+
+#: A kdebug event: (timestamp, debugid, arg0, arg1). Timestamps are mach ticks from
+#: `kd_buf_events` and device seconds in a `TraceChunk`.
+KdEvent = tuple[int, int, int, int]
 
 
-def kd_buf_events(data: bytes) -> list[tuple[int, int]]:
-    """(timestamp in mach ticks, debugid) of every kd_buf record in one kdebug chunk.
+def kd_buf_events(data: bytes) -> list[KdEvent]:
+    """(timestamp in mach ticks, debugid, arg0, arg1) of every kd_buf record in one kdebug chunk.
 
     The first chunk starts with a header and thread map, padded to 4 KiB, before its records.
     """
@@ -288,16 +295,19 @@ def kd_buf_events(data: bytes) -> list[tuple[int, int]]:
         start = RAW_VERSION_SIZE + KdHeaderV2.SIZE + header.number_of_threads * KdThreadmap.SIZE
         start += -start % V2_EVENTS_ALIGNMENT
     end = start + (len(data) - start) // _KD_BUF.size * _KD_BUF.size
-    return [(ts, debugid) for ts, debugid in _KD_BUF.iter_unpack(memoryview(data)[start:end])]
+    return [
+        (ts, debugid, a0, a1)
+        for ts, a0, a1, debugid in _KD_BUF.iter_unpack(memoryview(data)[start:end])
+    ]
 
 
 @dataclass(frozen=True)
 class TraceChunk:
     """kdebug events as received: ``received`` is time.monotonic() on arrival, ``events`` are
-    (device seconds, debugid) in device order."""
+    (device seconds, debugid, arg0, arg1) in device order."""
 
     received: float
-    events: list[tuple[float, int]]
+    events: list[tuple[float, int, int, int]]
 
 
 class _QueuePut:
@@ -312,7 +322,8 @@ class _QueuePut:
 
 @asynccontextmanager
 async def display_trace(dvt_conn: Any) -> AsyncIterator[AsyncIterator[TraceChunk]]:
-    """kdebug events of the display pipeline (device-wide), one `TraceChunk` per message.
+    """kdebug events of the display pipeline and HID input (device-wide), one `TraceChunk` per
+    message.
 
     Only one kdebug session can run on the device; another owner (Instruments, tailspind) makes
     this fail or stay silent.
@@ -320,7 +331,7 @@ async def display_trace(dvt_conn: Any) -> AsyncIterator[AsyncIterator[TraceChunk
     try:
         time_config = await CoreProfileSessionTap.get_time_config(dvt_conn)
         tap = CoreProfileSessionTap(
-            dvt_conn, time_config, filters={DISPLAY_TRACE_FILTER}, sample_callstacks=False
+            dvt_conn, time_config, filters=set(DISPLAY_TRACE_FILTERS), sample_callstacks=False
         )
         await tap.__aenter__()
     except Exception as exc:
@@ -339,7 +350,7 @@ async def display_trace(dvt_conn: Any) -> AsyncIterator[AsyncIterator[TraceChunk
             if data.startswith(b"bplist") or data.startswith(STACKSHOT_HEADER):
                 continue
             received = time.monotonic()
-            events = [(ts * seconds_per_tick, d) for ts, d in kd_buf_events(data)]
+            events = [(ts * seconds_per_tick, d, a0, a1) for ts, d, a0, a1 in kd_buf_events(data)]
             if events:
                 yield TraceChunk(received, events)
 

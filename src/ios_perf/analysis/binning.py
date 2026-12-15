@@ -15,7 +15,17 @@ import pandas as pd
 
 #: Counters: per-second amounts that add up.
 SUM_COLUMNS = frozenset(
-    {"disk_read_kb", "disk_write_kb", "frames", "slow_frames", "net_rx_kb", "net_tx_kb"}
+    {
+        "disk_read_kb",
+        "disk_write_kb",
+        "frames",
+        "slow_frames",
+        "frozen_frames",
+        "hangs",
+        "drag_s",
+        "net_rx_kb",
+        "net_tx_kb",
+    }
 )
 #: Cumulative counters: the last value of the second.
 LAST_COLUMNS = frozenset({"ctx_switches", "battery_mah"})

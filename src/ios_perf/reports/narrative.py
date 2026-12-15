@@ -204,6 +204,27 @@ def build(ctx: ReportContext) -> None:
             f"(p10 {fmt_num(fr.fpsActive.p10, 0)}); counting idle seconds as 0 gives "
             f"{fmt_num(fr.fpsAll.avg, 1)} FPS (BrowserStack's method)."
         )
+    if fr.frozenFrames is not None and fr.dragSeconds:
+        b.append(
+            f"A finger was dragging on the screen for {fmt_num(fr.dragSeconds, 1)} s; in that time "
+            f"the screen froze (no new frame for ≥ 0.7 s) {fr.frozenFrames:,} time(s), "
+            f"{fr.hangs or 0:,} of them for ≥ 2 s (hangs)."
+        )
+    elif fr.dragSeconds == 0:
+        b.append(
+            "Frozen frames and hangs were not measured: nobody dragged on the screen, and they "
+            "can only be seen while a finger moves."
+        )
+    if fr.hangs:
+        ctx.top_issues.append(
+            f"The app hung {fr.hangs:,} time(s): no new frame for ≥ 2 s while a finger was "
+            "dragging on the screen."
+        )
+    elif fr.frozenFrames:
+        ctx.top_issues.append(
+            f"The screen froze {fr.frozenFrames:,} time(s) (no new frame for ≥ 0.7 s) while a "
+            "finger was dragging on the screen."
+        )
     dm = rep.device_memory
     if dm.usedMb.avg is not None and dm.totalMb:
         b.append(

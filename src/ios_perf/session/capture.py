@@ -113,8 +113,8 @@ class Capture:
     launches: LaunchResults | None = None
     #: Syslog / video / crash reports / HAR recorded with this capture (M7).
     artifacts: ArtifactCapture | None = None
-    #: Frame trace totals (events, frames, slowFrames); None when it was not run.
-    frame_trace: dict[str, int] | None = None
+    #: Frame trace totals (frames, slow, touches, drag seconds, frozen, hangs); None if not run.
+    frame_trace: dict[str, float] | None = None
 
     @property
     def start_ms(self) -> int:

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
 from datetime import datetime
 
 import numpy as np
@@ -92,6 +93,32 @@ def slow_frame_pct(df: pd.DataFrame) -> float | None:
     return round(slow / frames * 100, 2)
 
 
+@dataclass(frozen=True)
+class Freezes:
+    """Frozen frames and hangs seen while a finger moved; all None when no drag was recorded."""
+
+    frozen: int | None
+    frozen_pct: float | None
+    hangs: int | None
+    drag_s: float | None
+
+
+def freezes(df: pd.DataFrame) -> Freezes:
+    """Frozen frames (count, % of all frames) and hangs over the rows of `df`.
+
+    They can only be seen while a finger moves on the screen, so with no drag time (or no frame
+    trace) they are not measured. ``drag_s`` is 0 when the trace ran but nobody dragged.
+    """
+    drag = total(_col(df, "drag_s"))
+    if not drag:
+        return Freezes(None, None, None, drag)
+    frozen = int(total(_col(df, "frozen_frames")) or 0)
+    hangs = int(total(_col(df, "hangs")) or 0)
+    frames = total(_col(df, "frames"))
+    pct = round(frozen / frames * 100, 3) if frames else None
+    return Freezes(frozen, pct, hangs, round(drag, 1))
+
+
 def report_from_timeseries(df: pd.DataFrame, memory_window_s: int = 60) -> Report:
     """Every report section that a timeseries alone can give.
 
@@ -115,6 +142,7 @@ def report_from_timeseries(df: pd.DataFrame, memory_window_s: int = 60) -> Repor
     }
     fps = _col(df, "fps")
     split = split_active(fps)
+    fz = freezes(df)
     pct = _col(df, "battery_pct")
     temps = summarize(_col(df, "temp_c"))
     used, free = summarize(_col(df, "dev_mem_used_mb")), summarize(_col(df, "dev_mem_free_mb"))
@@ -151,6 +179,10 @@ def report_from_timeseries(df: pd.DataFrame, memory_window_s: int = 60) -> Repor
                 activeSeconds=split.active_seconds,
                 idleSeconds=split.idle_seconds,
                 slowFramePct=slow_frame_pct(df),
+                frozenFrames=fz.frozen,
+                frozenFramePct=fz.frozen_pct,
+                hangs=fz.hangs,
+                dragSeconds=fz.drag_s,
             )
             if fps
             else Frames()
@@ -198,6 +230,7 @@ def step_metrics(
         else:
             win = df.iloc[0:0]
         split = split_active(_col(win, "fps"))
+        fz = freezes(win)
         footprint = _col(win, "mem_footprint_mb")
         reqs = (
             sum(1 for t in request_offsets_s if t >= step.startS and (end is None or t < end))
@@ -213,6 +246,8 @@ def step_metrics(
                     "memPeakMb": max(footprint) if footprint else None,
                     "fpsActiveAvg": split.active.avg,
                     "slowFramePct": slow_frame_pct(win),
+                    "frozenFrames": fz.frozen,
+                    "hangs": fz.hangs,
                     "netRxKb": total(_col(win, "net_rx_kb")),
                     "netTxKb": total(_col(win, "net_tx_kb")),
                     "requests": reqs,
