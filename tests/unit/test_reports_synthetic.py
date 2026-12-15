@@ -281,3 +281,22 @@ def test_small_video_is_embedded(tmp_path: Path) -> None:
     page = (pkg / "report.html").read_text()
     assert 'id="video-data"' not in page
     assert ' src="video.mp4"' in page
+
+
+def test_summary_docx_follows_the_report(tmp_path: Path) -> None:
+    import docx
+
+    pkg = _package(tmp_path / "run", [Step(name="login", startS=5)])
+    build_reports(pkg)
+    d = docx.Document(str(pkg / "summary.docx"))
+    headings = [p.text for p in d.paragraphs if p.style.name == "Heading 1"]
+    assert headings[:4] == ["Conclusion", "Results Against Limits", "Steps", "Test Results"]
+    steps = next(t for t in d.tables if t.rows[0].cells[0].text == "Step")
+    assert steps.rows[1].cells[0].text == "login"
+    assert len(steps.columns) == 12
+    limits = d.tables[0]
+    status = {row.cells[0].text: row.cells[4].paragraphs[0].runs[-1] for row in limits.rows[1:]}
+    assert status["App launch time"].text == "Not measured"
+    assert status["App launch time"].font.color.rgb is not None
+    cells = "".join(c.text for t in d.tables for row in t.rows for c in row.cells)
+    assert "token=" not in cells

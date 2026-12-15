@@ -95,11 +95,35 @@ def test_summary_docx(built: ReportContext) -> None:
     d = docx.Document(str(_dir(built) / "summary.docx"))
     text = "\n".join(p.text for p in d.paragraphs)
     assert text.startswith("Performance Summary")
-    for heading in ("Conclusion", "Test results", "Analysis", "How the test behaved"):
-        assert heading in text
+    # The report's sections, in the report's order.
+    headings = [p.text for p in d.paragraphs if p.style.name == "Heading 1"]
+    assert headings == ["Conclusion", "Results Against Limits", "Steps", "Test Results",
+                        "Network Logs", "Diagnostic Logs", "Test Conditions"]  # fmt: skip
+    for sub in ("Issues Detected (5)", "Passed Audits (6)", "Not Measured (3)", "Summary",
+                "How the test behaved", "UI Rendering Performance", "Battery & Power Usage",
+                "Network Data Usage", "Slowest 10 requests", "Failed requests (15)",
+                "Busiest hosts", "Crash reports", "Metric definitions"):  # fmt: skip
+        assert sub in text, sub
     assert "Cold start p50: Not measured" in text
     assert "App launch time: not measured." in text
-    assert len(d.tables) >= 1
+    assert "FPS (active seconds): 37.9" in text and "FPS (all seconds): 23.7" in text
+    assert "Installed app size: ▲ 219.43 MB (above the error level, 150 MB)" in text
+    assert "Avg occupied memory: 4.04 GB" in text
+    cells = [c.text for t in d.tables for row in t.rows for c in row.cells]
+    assert "?" not in "".join(c for c in cells if "/" in c)  # request URLs: no query strings
+    assert "client_id=" not in text
+
+
+def test_docx_and_html_share_headlines(built: ReportContext, html: str) -> None:
+    from ios_perf.reports.headlines import build_headlines
+
+    d = docx.Document(str(_dir(built) / "summary.docx"))
+    text = "\n".join(p.text for p in d.paragraphs)
+    for section in build_headlines(built).values():
+        for h in section:
+            if h.value:
+                assert h.value in text, h.label
+                assert h.value.replace("&", "&amp;") in html, h.label
 
 
 def test_comparison_section(built: ReportContext, tmp_path: Path) -> None:

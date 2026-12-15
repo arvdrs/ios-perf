@@ -19,6 +19,7 @@ from markupsafe import Markup, escape
 
 from ios_perf.analysis.compare import SAME_WITHIN_PCT
 from ios_perf.reports.context import NOT_MEASURED, ReportContext, fmt_bytes, fmt_clock, fmt_num
+from ios_perf.reports.headlines import TITLES, availability_rows, build_headlines
 
 FILENAME = "report.html"
 #: Videos up to this size are stored inside report.html (base64), so the report plays its video
@@ -206,22 +207,6 @@ def _data_table(df: pd.DataFrame, bucket_s: int = 10) -> dict[str, Any]:
     return {"columns": [c[0] for c in TABLE_COLUMNS], "rows": rows}
 
 
-def _availability(ctx: ReportContext) -> list[tuple[str, bool | str]]:
-    a = ctx.result.availability
-    return [
-        ("App launch timing", a.startup),
-        ("Frames / FPS", a.frames),
-        ("Network totals", a.network),
-        ("HAR (requests)", a.har),
-        ("Battery", a.battery),
-        ("Energy impact", a.energy),
-        ("Video", a.video),
-        ("Device log", a.syslog),
-        ("Crash reports", a.crashlogs),
-        ("Screen load time", a.pageLoad),
-    ]
-
-
 def _embedded_video(ctx: ReportContext) -> tuple[str, str]:
     """(base64, MIME type) of the run's video when it is small enough to embed, else ("", "")."""
     name = ctx.result.artifacts.video
@@ -273,9 +258,10 @@ def render_html(ctx: ReportContext, embed_video: bool = True) -> str:
         request_types=types,
         video_b64=video_b64,
         video_type=video_type,
-        transferred_bytes=sum(q.response_bytes or 0 for q in ctx.requests),
+        heads=build_headlines(ctx),
+        titles=TITLES,
         table=_data_table(ctx.timeseries),
-        availability=_availability(ctx),
+        availability=availability_rows(ctx),
         launch_status=launch_row.status if launch_row else "not_measured",
         start=start,
         same_within=SAME_WITHIN_PCT,

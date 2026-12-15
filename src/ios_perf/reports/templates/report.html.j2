@@ -24,10 +24,13 @@
   {%- set st = a.status if a else "" -%}
   <div class="stat">
     <div class="label">{{ label }}{% if tip %} <span class="tip" tabindex="0" role="img" aria-label="{{ tip }}" title="{{ tip }}">ⓘ</span>{% endif %}</div>
-    <div class="big{% if st == 'fail' %} st-fail{% elif st == 'warn' %} st-warn{% endif %}"{% if a and st in ("fail", "warn") %} title="Above the {{ 'error' if st == 'fail' else 'warning' }} level ({{ (a.error if st == 'fail' else a.warn) | num(2, a.unit) }})"{% endif %}>
-      {%- if st in ("fail", "warn") %}<span class="arrow" aria-hidden="true">▲</span>{% endif %}{{ value | nm }}</div>
+    {% if value %}<div class="big{% if st == 'fail' %} st-fail{% elif st == 'warn' %} st-warn{% endif %}"{% if a and st in ("fail", "warn") %} title="Above the {{ 'error' if st == 'fail' else 'warning' }} level ({{ (a.error if st == 'fail' else a.warn) | num(2, a.unit) }})"{% endif %}>
+      {%- if st in ("fail", "warn") %}<span class="arrow" aria-hidden="true">▲</span>{% endif %}{{ value | nm }}</div>{% endif %}
     {% if note %}<div class="note">{{ note }}</div>{% endif %}
   </div>
+{%- endmacro -%}
+{%- macro stats(section) -%}
+  {%- for h in heads[section] %}{{ stat(h.label, h.value, h.tip, h.key, h.note) }}{% endfor -%}
 {%- endmacro -%}
 {%- macro chart(id, tall=false) -%}
   {%- set c = charts[id] -%}
@@ -401,19 +404,17 @@ try { var t = localStorage.getItem("ios-perf-theme"); if (t === "light" || t ===
 <section id="launch">
   <div class="row top">
     <div>
-      <h2 class="sec">App Size</h2>
+      <h2 class="sec">{{ titles.app_size }}</h2>
       <div class="card"><div class="stats">
-        {{ stat("Installed app size", rep.app_size.installedMb | num(2, "MB"), "App bundle plus its data on the phone, from the install service.", "appSizeMb") }}
+        {{ stats("app_size") }}
       </div></div>
     </div>
     <div>
-      <h2 class="sec">App Launch Time</h2>
+      <h2 class="sec">{{ titles.launch }}</h2>
       {% set st = rep.app_startup_time %}
       <div class="card">
         <div class="stats">
-          {{ stat("Cold start p50", st.cold.p50 | num(0, "ms"), defs["Cold start"], "appLaunchTimeMs") }}
-          {{ stat("Cold start p90", st.cold.p90 | num(0, "ms"), defs["Cold start"]) }}
-          {{ stat("Warm start p50", st.warm.p50 | num(0, "ms"), defs["Warm start"]) }}
+          {{ stats("launch") }}
         </div>
         {% set launches = [] %}
         {% for kind, s in (("cold", st.cold), ("warm", st.warm)) %}{% for v in s.samplesMs %}{% set _ = launches.append((kind, loop.index, v)) %}{% endfor %}{% endfor %}
@@ -433,88 +434,67 @@ try { var t = localStorage.getItem("ios-perf-theme"); if (t === "light" || t ===
 
 <!-- 6. Metrics over time, synced to the video -->
 <section id="charts">
-  <h2 class="sec">UI Rendering Performance</h2>
-  {% set fr = rep.frames %}
+  <h2 class="sec">{{ titles.frames }}</h2>
   <div class="card">
     <div class="stats">
-      {{ stat("Slow frames", fr.slowFramePct | num(2, "%"), defs["Slow frame %"], "slowFramePct") }}
-      {{ stat("FPS (active seconds)", fr.fpsActive.avg | num(1), defs["Idle second"]) }}
-      {{ stat("FPS (all seconds)", fr.fpsAll.avg | num(1), "Idle seconds counted as 0 FPS, as BrowserStack does.") }}
-      {{ stat("Frozen frames", fr.frozenFramePct | num(3, "%"), defs["Frozen frame"], "frozenFramePct", (fr.frozenFrames | string) ~ " frozen, " ~ ((fr.hangs or 0) | string) ~ " hangs, while dragging for " ~ (fr.dragSeconds | num(1, "s")) if fr.frozenFrames is not none else "") }}
+      {{ stats("frames") }}
     </div>
     {{ chart("fps", true) }}
   </div>
 
   <div class="row">
     <div>
-      <h2 class="sec">Memory Usage</h2>
+      <h2 class="sec">{{ titles.memory }}</h2>
       <div class="card">
         <div class="stats">
-          {{ stat("Avg memory used", rep.memory.footprintMb.avg | num(2, "MB"), defs["Memory"], "memoryAvgMb") }}
-          {{ stat("Max memory used", rep.memory.footprintMb.max | num(2, "MB"), defs["Memory"]) }}
-          {{ stat("Growth", rep.memory.growth.pct | num(0, "%"), defs["Memory growth"]) }}
+          {{ stats("memory") }}
         </div>
         {{ chart("memory") }}
       </div>
     </div>
     <div>
-      <h2 class="sec">CPU Usage</h2>
+      <h2 class="sec">{{ titles.cpu }}</h2>
       <div class="card">
         <div class="stats">
-          {{ stat("Avg CPU used", rep.cpu.avg | num(2, "%"), defs["CPU %"], "cpuAvgPct") }}
-          {{ stat("Max CPU used", rep.cpu.max | num(2, "%"), defs["CPU %"]) }}
-          {{ stat("Threads (avg)", rep.cpu.threads.avg | num(0)) }}
+          {{ stats("cpu") }}
         </div>
         {{ chart("cpu") }}
       </div>
     </div>
   </div>
 
-  {% set dm = rep.device_memory %}
   <div class="row">
     <div>
-      <h2 class="sec">Device Memory</h2>
+      <h2 class="sec">{{ titles.devmem }}</h2>
       <div class="card">
         <div class="stats">
-          {{ stat("Avg occupied memory", (dm.usedMb.avg / 1000) | num(2, "GB") if dm.usedMb.avg is not none else none | num, defs["Device memory"]) }}
-          {{ stat("Max occupied memory", (dm.usedMb.max / 1000) | num(2, "GB") if dm.usedMb.max is not none else none | num, defs["Device memory"]) }}
-          {{ stat("Total device memory", (dm.totalMb / 1000) | num(2, "GB") if dm.totalMb is not none else none | num) }}
+          {{ stats("devmem") }}
         </div>
         {{ chart("devmem") }}
       </div>
     </div>
     <div>
-      <h2 class="sec">Temperature</h2>
+      <h2 class="sec">{{ titles.temp }}</h2>
       <div class="card">
         <div class="stats">
-          {{ stat("Max battery temperature", rep.thermal.maxC | num(1, "°C")) }}
-          {{ stat("Avg", rep.thermal.avgC | num(1, "°C")) }}
+          {{ stats("temp") }}
         </div>
         {{ chart("temp") }}
       </div>
     </div>
   </div>
 
-  <h2 class="sec">Battery &amp; Power Usage</h2>
-  {% set bat = rep.battery %}
-  {% set en = rep.energy %}
+  <h2 class="sec">{{ titles.battery }}</h2>
   <div class="card">
     <div class="split">
       <div class="stats">
-        {{ stat("Total battery consumed", bat.consumedPct | num(2, "%"), defs["Battery consumed"], "", (bat.consumedMah | num(2, "mAh")) if bat.consumedMah is not none else ("The phone was charging (USB), so battery use cannot be measured." if r.conditions.charging else "")) }}
+        {{ stats("battery") }}
       </div>
       {{ chart("battery") }}
     </div>
     <div class="split" style="margin-top:18px; padding-top:16px; border-top:1px solid var(--grid)">
       <div class="stats">
-        {{ stat("Energy impact (avg)", en.impact.avg | num(0), defs["Energy impact"], "", ("p90 " ~ (en.impact.p90 | num(0)) ~ " · peak " ~ (en.impact.max | num(0))) if en.impact.avg is not none else "") }}
-        {% if en.breakdown %}
-        {% set whole = (en.breakdown.get("cpu", 0) + en.breakdown.get("gpu", 0) + en.breakdown.get("display", 0) + en.breakdown.get("network", 0) + en.breakdown.get("location", 0)) %}
-        {% if whole > 0 %}
-        <div class="stat"><div class="label">Where it went</div>
-          <div class="note">{% for k in ("display", "cpu", "network", "gpu", "location") if en.breakdown.get(k, 0) / whole >= 0.01 %}{{ k | capitalize }} {{ "%.0f" | format(en.breakdown[k] / whole * 100) }} %{% if not loop.last %} · {% endif %}{% endfor %}</div></div>
-        {% endif %}
-        {% endif %}
+        {{ stats("energy") }}
       </div>
       {{ chart("energy") }}
     </div>
@@ -522,21 +502,19 @@ try { var t = localStorage.getItem("ios-perf-theme"); if (t === "light" || t ===
 
   <div class="row">
     <div>
-      <h2 class="sec">Disk Usage</h2>
+      <h2 class="sec">{{ titles.disk }}</h2>
       <div class="card">
         <div class="stats">
-          {{ stat("Total disk read", rep.disk_io.readMbTotal | num(2, "MB"), defs["Units"], "diskReadMbTotal") }}
-          {{ stat("Total disk write", rep.disk_io.writeMbTotal | num(2, "MB"), defs["Units"], "diskWriteMbTotal") }}
+          {{ stats("disk") }}
         </div>
         {{ chart("disk") }}
       </div>
     </div>
     <div>
-      <h2 class="sec">Network Data Usage</h2>
+      <h2 class="sec">{{ titles.net_data }}</h2>
       <div class="card">
         <div class="stats">
-          {{ stat("Total data uploaded", rep.network.txKbTotal | num(2, "KB"), defs["Units"]) }}
-          {{ stat("Total data downloaded", rep.network.rxKbTotal | num(2, "KB"), defs["Units"], "networkRxKbTotal") }}
+          {{ stats("net_data") }}
         </div>
         {{ chart("network") }}
       </div>
@@ -557,15 +535,11 @@ try { var t = localStorage.getItem("ios-perf-theme"); if (t === "light" || t ===
 
 <!-- 7. Network logs -->
 <section id="network">
-  <h2 class="sec">Network Logs</h2>
+  <h2 class="sec">{{ titles.network }}</h2>
   {% set n = ctx.network %}
   <div class="card">
     <div class="stats">
-      {{ stat("API requests", (n.summary.requests if n else none) | num(0)) }}
-      {{ stat("Failed", (n.summary.failed if n else none) | num(0), "No response, or HTTP status 400 or above.") }}
-      {{ stat("Avg response time", (n.summary.avg_ms if n else none) | num(2, "ms")) }}
-      {{ stat("p95 response time", (n.summary.p95_ms if n else none) | num(0, "ms")) }}
-      {{ stat("Total data transferred", (transferred_bytes / 1000 if n else none) | num(2, "KB"), "Sum of response body sizes in the HAR.") }}
+      {{ stats("network") }}
     </div>
     {% for line in ctx.network_text %}<p class="muted">{{ line }}</p>{% endfor %}
     {% if n %}

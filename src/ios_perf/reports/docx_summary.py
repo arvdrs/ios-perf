@@ -1,20 +1,32 @@
-"""Write ``summary.docx``: the narrative summary, laid out like BrowserStack's summary.docx.
+"""Write ``summary.docx``: the report's content as a Word document, in the report's order.
 
-Sections: title and run line, Conclusion, Test results (per metric), Analysis (limits, how the
-test behaved, diagnostics), Steps, Test conditions and definitions, and the baseline comparison
-when there is one. All wording comes from :mod:`ios_perf.reports.narrative` via the context.
+Sections follow ``report.html``: title and run line, Conclusion (Issues Detected, Passed Audits,
+Not Measured, Summary, How the test behaved), Results Against Limits, Steps, Test Results (app size,
+launch, and every metric section with the report's headline numbers), Network Logs, Diagnostic
+Logs, Test Conditions and definitions, and the baseline comparison when there is one.
+
+Headline numbers come from :mod:`ios_perf.reports.headlines` and wording from
+:mod:`ios_perf.reports.narrative`, the same as the HTML, so the two files agree. Charts and the
+video are only in ``report.html``.
 """
 
 from __future__ import annotations
 
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from docx import Document
 from docx.document import Document as DocumentType
-from docx.shared import Pt
+from docx.enum.table import WD_TABLE_ALIGNMENT
+from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.shared import Cm, Pt, RGBColor
+from docx.table import Table
+from docx.text.paragraph import Paragraph
 
-from ios_perf.reports.context import ReportContext, fmt_clock, fmt_num
-from ios_perf.reports.narrative import energy_lines
+from ios_perf.analysis.network import RequestRecord
+from ios_perf.analysis.thresholds import AuditRow
+from ios_perf.reports.context import NOT_MEASURED, ReportContext, fmt_bytes, fmt_clock, fmt_num
+from ios_perf.reports.headlines import TITLES, Headline, availability_rows, build_headlines
 
 _STATUS_WORD = {
     "pass": "Pass",
@@ -22,6 +34,17 @@ _STATUS_WORD = {
     "fail": "Fail",
     "not_measured": "Not measured",
 }
+_RED = RGBColor(0xC6, 0x28, 0x28)
+_AMBER = RGBColor(0xA8, 0x60, 0x00)
+_GREEN = RGBColor(0x2E, 0x7D, 0x32)
+_GREY = RGBColor(0x75, 0x75, 0x75)
+_STATUS_COLOUR = {"fail": _RED, "warn": _AMBER, "pass": _GREEN, "not_measured": _GREY}
+
+#: Rows kept in the request and error tables (the full lists are in report.html).
+_TOP = 10
+
+
+# --------------------------------------------------------------------------- building blocks
 
 
 def _bullets(doc: DocumentType, lines: list[str]) -> None:
@@ -29,154 +52,210 @@ def _bullets(doc: DocumentType, lines: list[str]) -> None:
         doc.add_paragraph(line, style="List Bullet")
 
 
-def _table(doc: DocumentType, header: list[str], rows: list[list[str]]) -> None:
-    table = doc.add_table(rows=1, cols=len(header))
+def _muted(doc: DocumentType, text: str) -> Paragraph:
+    p = doc.add_paragraph()
+    run = p.add_run(text)
+    run.italic = True
+    run.font.color.rgb = _GREY
+    return p
+
+
+def _table(
+    doc: DocumentType,
+    header: list[str],
+    rows: list[list[str]],
+    numeric: set[int] | None = None,
+    size: float = 9,
+    widths: list[float] | None = None,
+) -> Table:
+    """A grid table; ``numeric`` columns are right-aligned; "Not measured" cells are grey.
+
+    ``widths`` are column widths in cm (the page has 17 cm between the margins).
+    """
+    numeric = numeric or set()
+    table: Table = doc.add_table(rows=len(rows) + 1, cols=len(header))
     table.style = "Light Grid Accent 1"
-    for cell, text in zip(table.rows[0].cells, header, strict=True):
-        cell.text = text
-    for row in rows:
-        cells = table.add_row().cells
-        for cell, text in zip(cells, row, strict=True):
-            cell.text = text
+    table.alignment = WD_TABLE_ALIGNMENT.LEFT
+    if widths:
+        table.autofit = False
+        for column, w in zip(table.columns, widths, strict=True):
+            column.width = Cm(w)
+    for row, texts in zip(table.rows, [header, *rows], strict=True):
+        row_cells = row.cells
+        if widths:
+            for cell, w in zip(row_cells, widths, strict=True):
+                cell.width = Cm(w)
+        for i, (cell, text) in enumerate(zip(row_cells, texts, strict=True)):
+            p = cell.paragraphs[0]
+            run = p.add_run(text)
+            run.font.size = Pt(size)
+            if text == NOT_MEASURED:
+                run.italic = True
+                run.font.color.rgb = _GREY
+            if i in numeric:
+                p.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+    # Keep a short table on one page (its rows stay with the next one).
+    if len(rows) <= 15:
+        for row in table.rows[:-1]:
+            for cell in row.cells:
+                for p in cell.paragraphs:
+                    p.paragraph_format.keep_with_next = True
+    doc.add_paragraph()
+    return table
 
 
-def _limit_line(name: str, value: str, status: str, warn: str) -> str:
-    if status == "not_measured":
-        return f"{name}: not measured."
-    if status == "pass":
-        return f"{name}: {value}, within the warning level ({warn})."
-    level = "error" if status == "fail" else "warning"
-    return f"{name}: {value}, above the {level} level."
+def _colour_status(table: Table, col: int, statuses: list[str]) -> None:
+    for row, status in zip(table.rows[1:], statuses, strict=True):
+        run = row.cells[col].paragraphs[0].runs[-1]
+        run.bold = True
+        run.font.color.rgb = _STATUS_COLOUR[status]
+
+
+def _stat(doc: DocumentType, h: Headline, audit: dict[str, AuditRow]) -> None:
+    """One headline: "Label: value", coloured with ▲ above a limit, as in the report."""
+    p = doc.add_paragraph()
+    p.paragraph_format.space_after = Pt(2)
+    p.add_run(f"{h.label}: ")
+    a = audit.get(h.key) if h.key else None
+    if h.value:
+        value = p.add_run(h.value)
+        value.bold = True
+        if not h.measured:
+            value.bold = False
+            value.italic = True
+            value.font.color.rgb = _GREY
+        elif a is not None and a.status in ("fail", "warn"):
+            value.text = f"▲ {h.value}"
+            value.font.color.rgb = _STATUS_COLOUR[a.status]
+            level = "error" if a.status == "fail" else "warning"
+            limit = a.error if a.status == "fail" else a.warn
+            p.add_run(f" (above the {level} level, {fmt_num(limit, 2, a.unit)})")
+    if h.note:
+        note = p.add_run(f" — {h.note}" if h.value else h.note)
+        note.font.color.rgb = _GREY
+
+
+def _section(
+    doc: DocumentType,
+    key: str,
+    heads: dict[str, list[Headline]],
+    audit: dict[str, AuditRow],
+) -> None:
+    doc.add_heading(TITLES[key], level=2)
+    for h in heads[key]:
+        _stat(doc, h, audit)
+
+
+def _short_url(url: str) -> str:
+    """Host and path, never the query string (it can carry tokens)."""
+    parts = urlsplit(url)
+    return f"{parts.hostname}{parts.path or '/'}" if parts.hostname else url.split("?")[0]
+
+
+def _request_table(doc: DocumentType, records: list[RequestRecord]) -> None:
+    _table(
+        doc,
+        ["Method", "Request", "Status", "Duration", "Size"],
+        [
+            [
+                q.method,
+                _short_url(q.url),
+                "No response" if not q.status else str(q.status),
+                fmt_num(q.time_ms, 0, "ms"),
+                fmt_bytes(q.response_bytes),
+            ]
+            for q in records
+        ],
+        numeric={2, 3, 4},
+        size=8,
+        widths=[1.5, 9.6, 1.8, 2.1, 2.0],
+    )
+
+
+def _limit_line(a: AuditRow) -> str:
+    value = fmt_num(a.value, 2, a.unit)
+    if a.status == "not_measured":
+        return f"{a.name}: not measured."
+    if a.status == "pass":
+        used = "" if a.pct_of_limit is None else f"; uses {a.pct_of_limit:.0f} % of it"
+        return f"{a.name}: {value}, within the warning level ({fmt_num(a.warn, 2, a.unit)}){used}."
+    level, limit = ("error", a.error) if a.status == "fail" else ("warning", a.warn)
+    return f"{a.name}: {value}, above the {level} level ({fmt_num(limit, 2, a.unit)})."
+
+
+def _yes_no(v: bool | None, yes: str = "Yes") -> str:
+    return "Unknown" if v is None else yes if v else "No"
+
+
+def _or_unknown(text: str) -> str:
+    return text.replace(NOT_MEASURED, "Unknown")
+
+
+# --------------------------------------------------------------------------- document
 
 
 def build_docx(ctx: ReportContext) -> DocumentType:
     r = ctx.result
     rep = r.report
     h = ctx.header
+    heads = build_headlines(ctx)
+    audit = {a.key: a for a in ctx.audits}
+    counts = ctx.counts
+
     doc = Document()
     doc.styles["Normal"].font.name = "Calibri"
     doc.styles["Normal"].font.size = Pt(10.5)
+    for section in doc.sections:
+        section.left_margin = section.right_margin = Cm(2)
+        section.top_margin = section.bottom_margin = Cm(1.8)
 
+    # 1. Header
     doc.add_heading("Performance Summary", level=0)
-    title = h.app + (f" v{h.version}" if h.version else "") + (f" • {h.device}" if h.device else "")
-    doc.add_paragraph(title)
-    run_line = [f"iOS {h.os_version}" if h.os_version else None, h.date, f"duration {h.duration}"]
-    doc.add_paragraph(" • ".join(x for x in run_line if x))
-    if h.source:
-        doc.add_paragraph(h.source)
-
-    # Conclusion
-    doc.add_heading("Conclusion", level=1)
-    c = ctx.counts
-    doc.add_paragraph(
-        f"Passed {c['pass']}, warnings {c['warn']}, failed {c['fail']}, "
-        f"not measured {c['not_measured']}."
-    )
-    _bullets(doc, ctx.conclusion)
-    if ctx.top_issues:
-        doc.add_heading("Top issues", level=2)
-        _bullets(doc, ctx.top_issues[:8])
-
-    # Test results
-    doc.add_heading("Test results", level=1)
-    sections: list[tuple[str, list[str]]] = [
-        ("App Size", [f"Installed app size: {fmt_num(rep.app_size.installedMb, 2, 'MB')}"]),
-        (
-            "App Launch Time",
-            [
-                f"Cold start p50: {fmt_num(rep.app_startup_time.cold.p50, 0, 'ms')}, "
-                f"p90: {fmt_num(rep.app_startup_time.cold.p90, 0, 'ms')} "
-                f"({len(rep.app_startup_time.cold.samplesMs)} launches)",
-                f"Warm start p50: {fmt_num(rep.app_startup_time.warm.p50, 0, 'ms')}, "
-                f"p90: {fmt_num(rep.app_startup_time.warm.p90, 0, 'ms')} "
-                f"({len(rep.app_startup_time.warm.samplesMs)} launches)",
-            ],
-        ),
-        (
-            "UI Rendering",
-            [
-                f"FPS while active: {fmt_num(rep.frames.fpsActive.avg, 1)} average "
-                f"(p10 {fmt_num(rep.frames.fpsActive.p10, 0)})",
-                f"FPS including idle seconds: {fmt_num(rep.frames.fpsAll.avg, 1)}",
-                f"Active / idle seconds: {fmt_num(rep.frames.activeSeconds, 0)} / "
-                f"{fmt_num(rep.frames.idleSeconds, 0)}",
-                f"Slow frames: {fmt_num(rep.frames.slowFramePct, 2, '%')}",
-                f"Frozen frames: {fmt_num(rep.frames.frozenFrames, 0)} "
-                f"({fmt_num(rep.frames.frozenFramePct, 3, '%')}); hangs: "
-                f"{fmt_num(rep.frames.hangs, 0)}; while dragging for "
-                f"{fmt_num(rep.frames.dragSeconds, 1, 's')}",
-            ],
-        ),
-        (
-            "Memory Usage (physFootprint)",
-            [
-                f"Average: {fmt_num(rep.memory.footprintMb.avg, 2, 'MB')}",
-                f"Peak: {fmt_num(rep.memory.footprintMb.max, 2, 'MB')}",
-                f"Growth: {fmt_num(rep.memory.growth.pct, 0, '%')}",
-            ]
-            + (
-                [
-                    f"BrowserStack “Memory Used” (anonymous): average "
-                    f"{fmt_num(rep.memory.memoryUsageMb.avg, 2, 'MB')}, "
-                    f"peak {fmt_num(rep.memory.memoryUsageMb.max, 2, 'MB')}"
-                ]
-                if rep.memory.memoryUsageMb.avg is not None
-                else []
-            ),
-        ),
-        (
-            "CPU Usage",
-            [
-                f"Average: {fmt_num(rep.cpu.avg, 2, '%')}, p90: {fmt_num(rep.cpu.p90, 2, '%')}, "
-                f"max: {fmt_num(rep.cpu.max, 2, '%')}",
-                f"Normalization: {rep.cpu.normalization}",
-            ],
-        ),
-        (
-            "Device Memory",
-            [
-                f"Average in use: {fmt_num(rep.device_memory.usedMb.avg, 0, 'MB')}",
-                f"Total: {fmt_num(rep.device_memory.totalMb, 0, 'MB')}",
-            ],
-        ),
-        ("Temperature", [f"Maximum: {fmt_num(rep.thermal.maxC, 1, '°C')}"]),
-        (
-            "Battery",
-            [
-                f"Consumed: {fmt_num(rep.battery.consumedMah, 2, 'mAh')} "
-                f"({fmt_num(rep.battery.consumedPct, 2, '%')})"
-                + (" — estimated app share" if rep.battery.appShareEstimated else ""),
-                *energy_lines(rep.energy),
-            ],
-        ),
-        (
-            "Disk Usage",
-            [
-                f"Read: {fmt_num(rep.disk_io.readMbTotal, 2, 'MB')}",
-                f"Written: {fmt_num(rep.disk_io.writeMbTotal, 2, 'MB')}",
-            ],
-        ),
-        (
-            "Network",
-            [
-                f"Downloaded: {fmt_num(rep.network.rxKbTotal, 2, 'KB')}, "
-                f"uploaded: {fmt_num(rep.network.txKbTotal, 2, 'KB')}",
-                f"Requests: {fmt_num(rep.network.requests, 0)}, "
-                f"failed: {fmt_num(rep.network.failed, 0)}",
-                f"Response time: average {fmt_num(rep.network.avgResponseMs, 0, 'ms')}, "
-                f"p95 {fmt_num(rep.network.p95ResponseMs, 0, 'ms')}",
-            ],
-        ),
+    version = (f" v{h.version}" + (f" ({h.build})" if h.build else "")) if h.version else ""
+    title = doc.add_paragraph().add_run(f"{h.app}{version} • {h.device or 'Unknown device'}")
+    title.bold = True
+    title.font.size = Pt(14)
+    meta = [
+        h.bundle_id or "Unknown app",
+        f"iOS {h.os_version or 'unknown'}",
+        h.date or "Unknown date",
+        f"Duration {h.duration}",
+        h.mode.capitalize(),
+        h.tool,
     ]
-    for heading, lines in sections:
-        doc.add_heading(heading, level=2)
-        for line in lines:
-            doc.add_paragraph(line)
+    _muted(doc, " • ".join(meta))
+    if h.source:
+        _muted(doc, h.source)
 
-    # Analysis
-    doc.add_heading("Analysis", level=1)
-    doc.add_heading("Results against the limits", level=2)
-    _table(
+    # 2. Conclusion
+    doc.add_heading("Conclusion", level=1)
+    doc.add_heading(f"Issues Detected ({len(ctx.top_issues)})", level=2)
+    if ctx.top_issues:
+        for line in ctx.top_issues:
+            p = doc.add_paragraph(style="List Bullet")
+            p.add_run("▲ ").font.color.rgb = _RED
+            p.add_run(line)
+    else:
+        doc.add_paragraph("No issues detected.")
+    doc.add_heading(f"Passed Audits ({counts['pass']})", level=2)
+    doc.add_paragraph("These measurements are within the recommended iOS limits.")
+    passed = [a.name for a in ctx.audits if a.status == "pass"]
+    doc.add_paragraph("Passed: " + (", ".join(passed) if passed else "none") + ".")
+    if counts["not_measured"]:
+        doc.add_heading(f"Not Measured ({counts['not_measured']})", level=2)
+        doc.add_paragraph(
+            "No data for these in this run, so they are neither passed nor failed: "
+            + ", ".join(a.name for a in ctx.audits if a.status == "not_measured")
+            + "."
+        )
+    doc.add_heading("Summary", level=2)
+    _bullets(doc, ctx.conclusion)
+    doc.add_heading("How the test behaved", level=2)
+    _bullets(doc, ctx.behaviour)
+
+    # 3. Results against limits
+    doc.add_heading("Results Against Limits", level=1)
+    table = _table(
         doc,
         ["Metric", "Value", "Warning", "Error", "Status"],
         [
@@ -189,56 +268,224 @@ def build_docx(ctx: ReportContext) -> DocumentType:
             ]
             for a in ctx.audits
         ],
+        numeric={1, 2, 3},
+        widths=[4.6, 3.1, 3.1, 3.1, 3.1],
     )
-    _bullets(
-        doc,
-        [
-            _limit_line(a.name, fmt_num(a.value, 2, a.unit), a.status, fmt_num(a.warn, 2, a.unit))
-            for a in ctx.audits
-        ],
-    )
-    doc.add_heading("How the test behaved", level=2)
-    _bullets(doc, ctx.behaviour)
-    doc.add_heading("Network findings", level=2)
-    _bullets(doc, ctx.network_text)
-    doc.add_heading("Diagnostics findings", level=2)
-    _bullets(doc, ctx.diagnostics_text)
-    for e in ctx.diagnostics.app_errors[:5]:
-        doc.add_paragraph(
-            f"Error from {ctx.header.app}: “{e.message[:100]}” appears {e.count} time(s)"
-            f" (first at {fmt_clock(e.first_s)}).",
-            style="List Bullet",
-        )
+    _colour_status(table, 4, [a.status for a in ctx.audits])
+    _bullets(doc, [_limit_line(a) for a in ctx.audits])
 
-    # Steps
+    # 4. Steps
     doc.add_heading("Steps", level=1)
     if ctx.steps:
+
+        def cell(text: str) -> str:  # the steps table is narrow: "–" stands for not measured
+            return "–" if NOT_MEASURED in text else text
+
         _table(
             doc,
-            ["Step", "Start", "Duration", "CPU p90", "Mem peak", "FPS active", "Requests"],
+            [
+                "Step",
+                "Start",
+                "Duration",
+                "CPU p90",
+                "Mem peak",
+                "FPS (active)",
+                "Slow frames",
+                "Frozen / hangs",
+                "Down / up KB",
+                "Energy avg",
+                "Requests",
+                "Load time",
+            ],
             [
                 [
                     s.name,
                     fmt_clock(s.startS),
-                    fmt_clock(s.durationMs / 1000) if s.durationMs is not None else "Not measured",
-                    fmt_num(s.cpuP90, 2, "%"),
-                    fmt_num(s.memPeakMb, 1, "MB"),
-                    fmt_num(s.fpsActiveAvg, 1),
-                    fmt_num(s.requests, 0),
+                    cell(fmt_clock(None if s.durationMs is None else s.durationMs / 1000)),
+                    cell(fmt_num(s.cpuP90, 1, "%")),
+                    cell(fmt_num(s.memPeakMb, 1, "MB")),
+                    cell(fmt_num(s.fpsActiveAvg, 1)),
+                    cell(fmt_num(s.slowFramePct, 2, "%")),
+                    "–" if s.frozenFrames is None else f"{s.frozenFrames} / {s.hangs or 0}",
+                    f"{cell(fmt_num(s.netRxKb, 1))} / {cell(fmt_num(s.netTxKb, 1))}",
+                    cell(fmt_num(s.energyAvg, 0)),
+                    cell(fmt_num(s.requests, 0)),
+                    cell(fmt_num(s.loadTimeMs, 0, "ms")),
                 ]
                 for s in ctx.steps
             ],
+            numeric=set(range(1, 12)),
+            size=7.5,
+            widths=[1.8, 1.1, 1.4, 1.5, 1.5, 1.3, 1.3, 1.4, 1.9, 1.3, 1.5, 1.2],
+        )
+        _muted(doc, "– = not measured.")
+    else:
+        doc.add_paragraph(
+            "No steps were marked in this run"
+            + (" (BrowserStack does not record steps)" if r.source else "")
+            + ". Mark steps with “ios-perf step <name>” to get per-step results."
+        )
+
+    # 5-6. App size, launch and the metric sections
+    doc.add_heading("Test Results", level=1)
+    _muted(doc, "Charts over time, synced to the run's video, are in report.html.")
+    _section(doc, "app_size", heads, audit)
+    _section(doc, "launch", heads, audit)
+    st = rep.app_startup_time
+    launches = [("Cold", i, v) for i, v in enumerate(st.cold.samplesMs, 1)] + [
+        ("Warm", i, v) for i, v in enumerate(st.warm.samplesMs, 1)
+    ]
+    if launches:
+        _table(
+            doc,
+            ["Launch", "Start type", "Load time"],
+            [[f"#{i}", f"{kind} start", fmt_num(v, 0, "ms")] for kind, i, v in launches],
+            numeric={2},
+            widths=[3, 5, 3],
+        )
+        _muted(
+            doc,
+            f"Cold p90 {fmt_num(st.cold.p90, 0, 'ms')} over {len(st.cold.samplesMs)} launches · "
+            f"warm p90 {fmt_num(st.warm.p90, 0, 'ms')} over {len(st.warm.samplesMs)}.",
         )
     else:
-        doc.add_paragraph("No steps were marked in this run.")
+        _muted(
+            doc,
+            "Launch time was not captured in this run, so it is reported as not measured, "
+            "not as 0 or a pass."
+            + (" (BrowserStack's report shows 0 / “<1 s” for it.)" if r.source else ""),
+        )
+    for key in ("frames", "memory", "cpu", "devmem", "temp", "battery"):
+        _section(doc, key, heads, audit)
+    for hl in heads["energy"]:
+        _stat(doc, hl, audit)
+    for key in ("disk", "net_data"):
+        _section(doc, key, heads, audit)
 
-    # Comparison
+    # 7. Network logs
+    doc.add_heading("Network Logs", level=1)
+    for hl in heads["network"]:
+        _stat(doc, hl, audit)
+    _bullets(doc, ctx.network_text)
+    n = ctx.network
+    if n is not None and n.summary.requests:
+        if n.slowest:
+            doc.add_heading(f"Slowest {min(_TOP, len(n.slowest))} requests", level=2)
+            _request_table(doc, n.slowest[:_TOP])
+        if n.failures:
+            doc.add_heading(f"Failed requests ({len(n.failures)})", level=2)
+            _request_table(doc, n.failures[: _TOP * 2])
+            if len(n.failures) > _TOP * 2:
+                _muted(doc, f"First {_TOP * 2} shown; the full list is in report.html.")
+        if n.hosts:
+            doc.add_heading("Busiest hosts", level=2)
+            _table(
+                doc,
+                ["Host", "Requests", "Failed", "Data", "Avg response"],
+                [
+                    [
+                        hs.host,
+                        fmt_num(hs.requests, 0),
+                        fmt_num(hs.failed, 0),
+                        fmt_num(hs.response_kb, 1, "KB"),
+                        fmt_num(hs.avg_ms, 0, "ms"),
+                    ]
+                    for hs in n.hosts[:_TOP]
+                ],
+                numeric={1, 2, 3, 4},
+                size=8.5,
+                widths=[7, 2.2, 2, 3, 2.8],
+            )
+        _muted(doc, "URLs are shown without query strings, which can carry tokens.")
+
+    # 8. Diagnostic logs
+    doc.add_heading("Diagnostic Logs", level=1)
+    _bullets(doc, ctx.diagnostics_text)
+    d = ctx.diagnostics
+    if d.app_errors:
+        doc.add_heading("App errors (deduplicated)", level=2)
+        _table(
+            doc,
+            ["Message", "Count", "First at"],
+            [[e.message[:200], str(e.count), fmt_clock(e.first_s)] for e in d.app_errors[:_TOP]],
+            numeric={1, 2},
+            size=8,
+            widths=[12.5, 2, 2.5],
+        )
+    if d.top_errors:
+        doc.add_heading("Most repeated errors, all processes", level=2)
+        _table(
+            doc,
+            ["Process", "Message", "Count", "First at"],
+            [
+                [e.process, e.message[:160], str(e.count), fmt_clock(e.first_s)]
+                for e in d.top_errors[:_TOP]
+            ],
+            numeric={2, 3},
+            size=8,
+            widths=[3.2, 9.5, 2, 2.3],
+        )
+    doc.add_heading("Crash reports", level=2)
+    if d.crash_reports:
+        _table(
+            doc,
+            ["File", "Size"],
+            [[c.name, fmt_bytes(c.size_bytes)] for c in d.crash_reports],
+            numeric={1},
+            widths=[13, 4],
+        )
+    elif r.availability.crashlogs:
+        doc.add_paragraph("None found.")
+    else:
+        _muted(doc, "Not collected.")
+
+    # 9. Test conditions and definitions
+    doc.add_heading("Test Conditions", level=1)
+    cond = r.conditions
+    dev = r.device
+    temps = f"{fmt_num(cond.tempStartC, 1, '°C')} → {fmt_num(cond.tempEndC, 1, '°C')}"
+    _table(
+        doc,
+        ["Condition", "Value"],
+        [
+            ["Device", (dev.name or "Unknown") + (f" ({dev.model})" if dev.model else "")],
+            ["iOS", dev.osVersion or "Unknown"],
+            ["Chip", dev.cpu or "Unknown"],
+            ["RAM", _or_unknown(fmt_num(dev.ramMb, 0, "MB"))],
+            ["Resolution", dev.resolution or "Unknown"],
+            ["Charging", _yes_no(cond.charging, "Yes: battery figures are not valid")],
+            ["Temperature", _or_unknown(temps)],
+            ["Network", cond.network or "Unknown"],
+            ["HTTP proxy", _yes_no(cond.proxy, "Yes (HAR captured)")],
+            ["CPU normalization", rep.cpu.normalization or "Unknown"],
+            ["Run name", r.name],
+        ],
+        widths=[4.5, 12.5],
+    )
+    doc.add_heading("Data captured", level=2)
+    _table(
+        doc,
+        ["Data", "Available"],
+        [
+            [label, "Estimated" if v == "estimated" else "Yes" if v else "No"]
+            for label, v in availability_rows(ctx)
+        ],
+        widths=[6, 4],
+    )
+    doc.add_heading("Metric definitions", level=2)
+    for term, text in ctx.definitions:
+        p = doc.add_paragraph()
+        p.paragraph_format.space_after = Pt(3)
+        p.add_run(f"{term}: ").bold = True
+        p.add_run(text)
+
+    # 10. Comparison
     if ctx.comparison:
-        doc.add_heading("Comparison with baseline", level=1)
+        doc.add_heading("Comparison with Baseline", level=1)
         doc.add_paragraph(f"Baseline: {ctx.baseline_name}")
         _table(
             doc,
-            ["Metric", "Baseline", "This run", "Change %", "Verdict"],
+            ["Metric", "Baseline", "This run", "Change", "Verdict"],
             [
                 [
                     row.name,
@@ -249,25 +496,9 @@ def build_docx(ctx: ReportContext) -> DocumentType:
                 ]
                 for row in ctx.comparison
             ],
+            numeric={1, 2, 3},
+            widths=[5.5, 3, 3, 2.5, 3],
         )
-
-    # Conditions and definitions
-    doc.add_heading("Test conditions and definitions", level=1)
-    cond = r.conditions
-    _bullets(
-        doc,
-        [
-            f"Device: {r.device.name or 'Unknown'}, iOS {r.device.osVersion or 'unknown'}, "
-            f"{r.device.cpu or 'unknown chip'}",
-            "Charging: "
-            + ("unknown" if cond.charging is None else "yes" if cond.charging else "no"),
-            f"Run name: {r.name}; tool: {h.tool}",
-        ],
-    )
-    for term, text in ctx.definitions:
-        p = doc.add_paragraph()
-        p.add_run(f"{term}: ").bold = True
-        p.add_run(text)
     return doc
 
 

@@ -158,6 +158,7 @@ ios-perf-tool/
 │   │   ├── result_json.py     # build result.json (schema in section 7)
 │   │   ├── timeseries.py      # timeseries.csv
 │   │   ├── html.py            # report.html
+│   │   ├── headlines.py       # each section's headline numbers, shared by report.html and summary.docx
 │   │   ├── docx_summary.py    # summary.docx
 │   │   └── templates/report.html.j2
 │   └── importers/
@@ -397,7 +398,10 @@ app's preview pane). Bigger videos stay a sibling file; the report then offers a
 drag-and-drop if the file is missing.
 Chart.js **4.6.3** is vendored at `src/ios_perf/reports/vendor/` (MIT, npm integrity hash in its
 README) and inlined; never load it from a CDN. `report.html` and `summary.docx` both render from
-`reports/context.py` + `reports/narrative.py`, so their numbers and wording agree.
+`reports/context.py` + `reports/narrative.py` + `reports/headlines.py` (every section's headline
+numbers), so their numbers and wording agree. **Decided 2026-12-15:** `summary.docx` follows the
+report's sections in the same order (sections 1–4, 6–10 below; metric sections under "Test Results"),
+without the charts and video; its request and error tables keep the top 10 (failed requests: 20).
 URLs are shown without query strings (they can carry tokens). Memory growth ≥ 50 % is listed as a
 top issue (`narrative.MEMORY_GROWTH_ISSUE_PCT`).
 Layout (decided 2026-12-15): follows the BrowserStack report the team uses: dark top bar, the run's
