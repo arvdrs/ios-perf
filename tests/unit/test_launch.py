@@ -117,12 +117,14 @@ class FakePhone:
         evict_in_background: bool = False,
         silent: bool = False,
         fail_launch_on: int | None = None,
+        hang_launch_on: tuple[int, ...] = (),
     ) -> None:
         self.cold_ms = list(cold_ms)
         self.warm_ms = list(warm_ms)
         self.evict = evict_in_background
         self.silent = silent
         self.fail_launch_on = fail_launch_on
+        self.hang_launch_on = hang_launch_on
         self.pid: int | None = 500  # app already running in the foreground
         self.foreground = True
         self.next_pid = 1000
@@ -148,6 +150,9 @@ class FakePhone:
         self.launch_calls += 1
         if self.fail_launch_on == self.launch_calls:
             raise DeviceError(ErrorKind.SERVICE, "launch refused")
+        if self.launch_calls in self.hang_launch_on:
+            self.log.append("no answer")
+            await asyncio.sleep(3600)  # never answers; the timer's timeout ends the call
         self.clock += 10
         self.seq += 1
         ident = f"id{self.seq}"
@@ -234,6 +239,33 @@ def test_a_failed_launch_does_not_stop_the_rest() -> None:
     res = run(phone, LaunchPlan(cold=2, warm=0))
     assert res.samples[0].error == "launch refused" and res.samples[0].ms is None
     assert res.values(LaunchKind.COLD) == [400]
+
+
+def test_unanswered_launch_is_tried_again() -> None:
+    phone = FakePhone([400, 410], [], hang_launch_on=(1,))
+    res = run(phone, LaunchPlan(cold=2, warm=0, timeout_s=0.05))
+    assert res.values(LaunchKind.COLD) == [400, 410]  # both values despite the hang
+    first, second = res.samples
+    assert first.retried and first.error is None and first.index == 1
+    assert not second.retried
+    assert phone.log[:3] == ["kill 500", "no answer", "cold 1000"]
+    assert res.summary()["samples"][0]["retried"] is True
+
+
+def test_launch_unanswered_twice_is_an_error() -> None:
+    phone = FakePhone([400], [], hang_launch_on=(1, 2))
+    res = run(phone, LaunchPlan(cold=2, warm=0, timeout_s=0.05))
+    first, second = res.samples
+    assert first.ms is None and first.retried
+    assert "did not answer" in (first.error or "")
+    assert second.ms == 400 and not second.retried
+
+
+def test_refused_launch_is_not_retried() -> None:
+    phone = FakePhone([400, 410], [], fail_launch_on=1)
+    res = run(phone, LaunchPlan(cold=1, warm=0))
+    assert res.samples[0].error == "launch refused" and not res.samples[0].retried
+    assert phone.launch_calls == 1
 
 
 def test_stop_ends_launch_timing_early() -> None:

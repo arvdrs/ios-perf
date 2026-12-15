@@ -30,9 +30,10 @@ from ios_perf.app.launch import (
 )
 from ios_perf.collectors.base import AppProcess, Collector, Values
 from ios_perf.collectors.battery import BatteryCollector
+from ios_perf.collectors.frames import FrameTimingCollector
 from ios_perf.collectors.graphics import GraphicsCollector
 from ios_perf.collectors.network import NetworkCollector
-from ios_perf.collectors.sysmon import SysmonCollector
+from ios_perf.collectors.sysmon import APP_COLUMNS, SysmonCollector
 from ios_perf.device import connection, info, instruments
 from ios_perf.device.instruments import AppInfo
 from ios_perf.device.types import BatteryState, DeviceError, DeviceRef, LockdownState
@@ -55,6 +56,15 @@ APP_WATCH_S = 3.0
 SETUP_TIMEOUT_S = 45.0
 
 
+def app_gone_since(confirmed: float, last_fresh: float | None) -> float:
+    """Earliest moment the app may have ended, once its PID is found gone.
+
+    `confirmed`: when the watcher last saw the PID alive (or it started). `last_fresh`: when
+    sysmontap last listed the PID itself. After the later of the two nothing shows it was alive.
+    """
+    return confirmed if last_fresh is None else max(confirmed, last_fresh)
+
+
 class CaptureError(RuntimeError):
     """Setup failed with a message the tester can act on."""
 
@@ -70,6 +80,8 @@ class CaptureOptions:
     background_app: str = DEFAULT_BACKGROUND_APP
     #: Syslog, video, crash reports, HAR proxy (M7); all off unless asked for.
     artifacts: ArtifactOptions = field(default_factory=ArtifactOptions)
+    #: Per-frame timing from the display kdebug trace (slow frames).
+    frame_trace: bool = True
 
 
 @dataclass
@@ -101,6 +113,8 @@ class Capture:
     launches: LaunchResults | None = None
     #: Syslog / video / crash reports / HAR recorded with this capture (M7).
     artifacts: ArtifactCapture | None = None
+    #: Frame trace totals (events, frames, slowFrames); None when it was not run.
+    frame_trace: dict[str, int] | None = None
 
     @property
     def start_ms(self) -> int:
@@ -111,6 +125,22 @@ class Capture:
         df = bin_records(list(self.records), self.start_ms)
         df["step"] = pd.Series(self.steps.column(len(df)), index=df.index, dtype="object")
         return df
+
+    def clear_app_values(self, after_t: float, until_t: float) -> int:
+        """Empty the app's sysmon values recorded in (after_t, until_t] (run seconds).
+
+        Used when the app turns out to have ended: sysmon repeats an app's last values while rows
+        leave it out, so values after its last real reading are not measurements. Device-wide
+        values are kept. Returns the number of records changed.
+        """
+        changed = 0
+        for r in self.records:
+            if after_t < r.t <= until_t and any(r.values.get(c) is not None for c in APP_COLUMNS):
+                for c in APP_COLUMNS:
+                    if c in r.values:
+                        r.values[c] = None
+                changed += 1
+        return changed
 
     def app_running(self, seconds: int) -> list[bool]:
         """Per run second: was the app running (it had a PID) during that second?"""
@@ -267,19 +297,23 @@ async def record(
             artifacts=artifacts,
         )
 
-        def emit(values: Values) -> None:
-            capture.records.append(Record(time.monotonic() - start_mono, values))
+        def emit(values: Values, at: float | None = None) -> None:
+            t = time.monotonic() if at is None else at
+            capture.records.append(Record(t - start_mono, values))
 
         await artifacts.start(provider, dvt_conn, start_mono)
 
         sysmon = SysmonCollector(dvt_conn, process)
         battery = BatteryCollector(provider)
+        frame_trace = FrameTimingCollector(dvt_conn)
         collectors: list[Collector] = [
             sysmon,
             GraphicsCollector(dvt_conn),
             NetworkCollector(dvt_conn, process),
             battery,
         ]
+        if options.frame_trace:
+            collectors.append(frame_trace)
         tasks = [
             asyncio.create_task(_guard(c, emit, capture.errors), name=c.name) for c in collectors
         ]
@@ -290,13 +324,34 @@ async def record(
                 write_timeseries(capture.timeseries(), out_dir)
 
         async def watch_app() -> None:
-            """Follow the app's PID: exits and relaunches change it."""
+            """Follow the app's PID: exits and relaunches change it.
+
+            When the PID is gone, the app ended at some point since it was last seen alive: its
+            values repeated after that are cleared, and it counts as not running from then on.
+            """
+            confirmed = start_mono  # last moment the current PID was known to be alive
             while True:
                 await asyncio.sleep(APP_WATCH_S)
+                asked = time.monotonic()
                 try:
-                    process.set_pid(await instruments.pid_for_bundle(dvt_conn, app.bundle_id))
+                    pid = await instruments.pid_for_bundle(dvt_conn, app.bundle_id)
                 except DeviceError as exc:
                     log.debug("app watch failed: %s", exc.message)
+                    continue
+                now = time.monotonic()
+                old = process.pid
+                if old is not None and pid != old:
+                    gone = app_gone_since(confirmed, sysmon.parser.last_fresh(old))
+                    cleared = capture.clear_app_values(gone - start_mono, now - start_mono)
+                    log.debug(
+                        "app pid %s ended after %.1f s: %d stale samples cleared",
+                        old,
+                        gone - start_mono,
+                        cleared,
+                    )
+                    process.set_pid(None, now=gone)
+                process.set_pid(pid, now=now)
+                confirmed = asked
 
         flusher = asyncio.create_task(flush(), name="flush")
         watcher = asyncio.create_task(watch_app(), name="app-watch")
@@ -315,6 +370,8 @@ async def record(
             capture.battery_last = battery.parser.last
             capture.charging_seen = battery.parser.charging_seen
             capture.device_memory_total_mb = sysmon.parser.total_mb
+            if options.frame_trace:
+                capture.frame_trace = frame_trace.summary()
             write_timeseries(capture.timeseries(), out_dir)
             try:
                 await artifacts.stop(provider)
@@ -326,5 +383,11 @@ async def record(
 def collector_columns() -> dict[str, tuple[str, ...]]:
     return {
         c.name: c.columns
-        for c in (SysmonCollector, GraphicsCollector, NetworkCollector, BatteryCollector)
+        for c in (
+            SysmonCollector,
+            GraphicsCollector,
+            NetworkCollector,
+            BatteryCollector,
+            FrameTimingCollector,
+        )
     }

@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping, Sequence
+import time
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 from ios_perf.collectors.base import KB, MIB, AppProcess, Collector, Emit, Values, delta
@@ -38,6 +39,19 @@ SYSTEM_ATTRS = [
     "vmSpeculativeCount",
 ]
 INTERVAL_MS = 1000
+#: Columns filled from the app's own process entry (the rest of the collector's are device-wide).
+APP_COLUMNS = (
+    "cpu_pct",
+    "threads",
+    "ctx_switches",
+    "mem_footprint_mb",
+    "mem_anon_mb",
+    "mem_compressed_mb",
+    "mem_purgeable_mb",
+    "mem_resident_mb",
+    "disk_read_kb",
+    "disk_write_kb",
+)
 
 
 def _num(v: Any) -> float | None:
@@ -51,12 +65,23 @@ def _mib(v: Any) -> float | None:
 class SysmonParser:
     """Turns raw sysmontap rows into timeseries values for the app and the device."""
 
-    def __init__(self, app: AppProcess, page_size: int = instruments.PAGE_SIZE_BYTES) -> None:
+    def __init__(
+        self,
+        app: AppProcess,
+        page_size: int = instruments.PAGE_SIZE_BYTES,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
         self.app = app
         self.page_size = page_size
+        self.clock = clock
         self.total_mb: float | None = None
         self._disk: tuple[int, float | None, float | None] | None = None  # pid, read, write
         self._last: tuple[int, dict[str, Any]] | None = None
+        self._fresh: tuple[int, float] | None = None  # pid, clock() of its last listed entry
+
+    def last_fresh(self, pid: int) -> float | None:
+        """When a row last listed `pid` itself (``clock()``); later values for it were repeated."""
+        return self._fresh[1] if self._fresh is not None and self._fresh[0] == pid else None
 
     def feed(self, row: Any) -> list[Values]:
         if not isinstance(row, Mapping):
@@ -94,7 +119,8 @@ class SysmonParser:
 
         After its first two rows sysmontap lists only processes whose values changed (verified on
         iOS 27), so an app missing from a row is unchanged, not gone. Exits and relaunches are
-        tracked by the session's app watcher, which updates ``app.pid``.
+        tracked by the session's app watcher, which updates ``app.pid`` and clears values repeated
+        after the app had ended (`last_fresh`).
         """
         pid = self.app.pid
         if pid is None:
@@ -104,6 +130,7 @@ class SysmonParser:
         if isinstance(raw, Sequence) and not isinstance(raw, str):
             entry = dict(zip(PROCESS_ATTRS, raw, strict=False))
             self._last = (pid, entry)
+            self._fresh = (pid, self.clock())
             return entry
         if self._last is not None and self._last[0] == pid:
             return self._last[1]

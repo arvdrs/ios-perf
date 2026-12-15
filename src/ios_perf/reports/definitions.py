@@ -36,8 +36,10 @@ METRIC_DEFINITIONS: tuple[tuple[str, str], ...] = (
     ),
     (
         "Slow frame %",
-        "Share of frames in active seconds rendered slower than 16.67 ms. Computed from "
-        "per-second counts, so it is an approximation.",
+        "Share of frames in active seconds rendered slower than 16.67 ms. Our runs time every "
+        "frame from the display trace: a frame is slow when it came more than 20 ms after the "
+        "previous one while the screen was animating (gap under 700 ms, next to a full-rate "
+        "frame); the first frame after a pause is not counted. Device-wide, like FPS.",
     ),
     ("Frozen frame", "No new frame for ≥ 700 ms while the screen should be changing."),
     ("Hang", "UI frozen for ≥ 2 s during an active step."),

@@ -16,6 +16,10 @@ between our launch command and SpringBoard's Begin (USB + DVT transport) is not 
 
 The tool kills the app for each cold launch; for a warm launch it opens another app (Settings by
 default) to put the app in the background, then opens the app again.
+
+A launch whose device call gets no answer in time is run once more from the start (kill or
+background first): on a phone that sat idle, the first launch request has gone unanswered for
+15 s while the next one worked. The sample records that it was retried.
 """
 
 from __future__ import annotations
@@ -26,7 +30,7 @@ import logging
 import re
 from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import AbstractAsyncContextManager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from typing import Any, Protocol
 
@@ -55,6 +59,8 @@ class LaunchSample:
     ms: float | None
     pid: int | None = None
     error: str | None = None
+    #: The first try's device call timed out; this is the second try.
+    retried: bool = False
 
 
 @dataclass
@@ -78,7 +84,14 @@ class LaunchResults:
             "backgroundApp": self.background_app,
             "source": "iOS app-launch signposts (com.apple.app_launch_measurement)",
             "samples": [
-                {"kind": str(s.kind), "index": s.index, "ms": s.ms, "pid": s.pid, "error": s.error}
+                {
+                    "kind": str(s.kind),
+                    "index": s.index,
+                    "ms": s.ms,
+                    "pid": s.pid,
+                    "error": s.error,
+                    "retried": s.retried,
+                }
                 for s in self.samples
             ],
         }
@@ -114,6 +127,10 @@ def launch_ms(signposts: Sequence[LaunchSignpost], kind: LaunchKind, pid: int) -
                 continue  # the process was (re)created: that is a cold launch
             return round((sp.t - begins[sp.identifier].t) * 1000, 1)
     return None
+
+
+class CallTimeout(DeviceError):
+    """A device call made during launch timing got no answer within the plan's timeout."""
 
 
 class LaunchOps(Protocol):
@@ -176,7 +193,7 @@ class _Timer:
         try:
             return await asyncio.wait_for(coro, self.plan.timeout_s)
         except TimeoutError as exc:
-            raise DeviceError(
+            raise CallTimeout(
                 ErrorKind.SERVICE, f"{what} did not answer within {self.plan.timeout_s:.0f} s"
             ) from exc
 
@@ -267,6 +284,12 @@ async def time_launches(
                         raise DeviceError(ErrorKind.SERVICE, "the launch signpost stream ended")
                     try:
                         sample = await run(i)
+                    except CallTimeout as exc:
+                        log.info("%s launch %d/%d: %s; trying it again", kind, i, count, exc)
+                        try:
+                            sample = replace(await run(i), retried=True)
+                        except DeviceError as again:
+                            sample = LaunchSample(kind, i, None, None, str(again), retried=True)
                     except DeviceError as exc:
                         sample = LaunchSample(kind, i, None, None, str(exc))
                     results.samples.append(sample)

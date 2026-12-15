@@ -218,6 +218,7 @@ def capture_summary(capture: Capture, df: pd.DataFrame) -> dict[str, object]:
         "steps": [{"name": m.name, "startS": m.t} for m in capture.steps.marks],
         "launches": capture.launches.summary() if capture.launches is not None else None,
         "artifacts": capture.artifacts.summary() if capture.artifacts is not None else None,
+        "frameTrace": capture.frame_trace,
         "journeyMissing": [
             n for n in capture.journey_steps if n not in {m.name for m in capture.steps.marks}
         ],

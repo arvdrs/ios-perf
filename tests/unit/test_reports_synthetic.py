@@ -128,6 +128,20 @@ def test_minimal_package_renders(tmp_path: Path) -> None:
     assert "Not measured" in html
 
 
+def test_theme_toggle(tmp_path: Path) -> None:
+    pkg = tmp_path / "bare"
+    pkg.mkdir()
+    write_result(Result(name="bare", threshold=default_thresholds()), pkg)
+    build_reports(pkg)
+    html = (pkg / "report.html").read_text()
+    assert 'id="theme-toggle"' in html
+    # dark colours for an explicit pick and for a dark system without a light pick
+    assert ':root[data-theme="dark"]' in html
+    assert ':root:not([data-theme="light"])' in html
+    assert "ios-perf-theme" in html
+    assert "{{" not in html and "{%" not in html
+
+
 def test_network_detail() -> None:
     recs = [
         RequestRecord("https://a.com/x?secret=1", "GET", 200, 4000, response_bytes=5000),

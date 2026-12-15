@@ -202,3 +202,38 @@ Open questions for M3/M4:
   browsing, Chrome still logs ~70 Notice/Info lines/s (com.apple.network, WebKit, UIKit).
 * Starting mitmdump and listing crash reports took ~10 s; that now happens before the run clock
   starts, so the timeseries and video start together (video offset 0.09 s).
+
+## Frame-timing spike (2026-12-15, iPhone 14 Plus, iOS 27.2.1, macOS host)
+
+Question: can slow frames, frozen frames, hangs and screen load time come from a source the Linux
+tool can use? Probes in a scratch folder (not committed); findings:
+
+* **Per-frame timing: yes, from kdebug.** `CoreProfileSessionTap` with the filter
+  `(0x31 << 24) | (0x80 << 16)` (class 0x31 DBG_IMG, subclass 0x80, display pipeline), no callstacks,
+  delivers ~500 events/s (vs 300k/s unfiltered). Event **`0x318001d4`** (start/end pair) comes in a
+  burst of exactly 21 per frame drawn; grouping bursts (gap > 4 ms) gives one timestamp per frame.
+  Checked against the graphics instrument while the tool switched apps every 3 s: 509 frames vs 494
+  in the FPS counter over 22 s; frame gaps 457 × 16.7 ms, 20 × 33 ms, 9 × 50 ms, 13 × 67 ms (slow),
+  7 × ≥ 200 ms (idle between switches). Device-wide, like FPS. Event names are not in the device's
+  trace-code table (3330 codes, kernel only), so the meaning is inferred from behaviour.
+* **Not frames:** `0x31800174`/`0x31800178`/`0x31800140..48` fire ~121/s even with FPS 0 (display
+  refresh), `0x318001c4` ~62/s always.
+* **Signposts: no.** `com.apple.coreanimation` / `IOMFBServer` / `FrameUpdate` fires only with
+  brightness updates (~1/s), not per frame; UIKit logged nothing frame-related.
+* **Hangs: not tested.** No hang happened; iOS Hang Detection (Settings › Developer) was not enabled.
+  `tailspind` takes ktrace in the background (`ktrace: changing state ... owned by tailspind`), and our
+  session took it over without errors.
+* **Still open for frozen frames / hangs:** frame gaps alone cannot tell a frozen app from an idle
+  screen (both give no frames). Needs a "screen should be changing" signal, e.g. touch events.
+* **Screen load time:** unchanged: the manual step marker is not the tap time. Approximation from the
+  video (first change after the marker → 1 s stable) remains possible.
+* **Built 2026-12-15** as `collectors/frames.py` (`frametrace` collector, on by default). Replaying the
+  22 s app-switch recording: 509 frames, 36 slow by the rule in CLAUDE.md section 8. A 110 s Myntra run
+  on a still screen: trace covered all 110 s (83k events, 16 frames, 0 slow), no gaps or errors in the
+  other collectors, video 5.0 fps. Device times map to host time by the smallest (arrival - event)
+  offset seen; records go in 0.25 s slots.
+* **Live Myntra run, 2026-12-15** (100 s, `results/myntra_frames2_2026-12-15`): trace 3615 frames vs
+  graphics 3522 (2.6 %), 659 slow → slow frames 18.5 % (passes the 25 % limit). Myntra's home screen
+  never idles (auto-rotating banner, animated search hint, scrolling bank ticker: ~30 fps, active
+  99/99 s), so the "still" step had 23 % slow; the tester's scroll (in the last step) ran at 45 fps
+  with 12 % slow. No gaps or errors in the other collectors.

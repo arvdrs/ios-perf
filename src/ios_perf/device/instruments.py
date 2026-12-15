@@ -10,20 +10,37 @@ Collectors open their data channels through these helpers so pymobiledevice3 nam
 * DiagnosticsService answers a battery read in ~30 ms over the tunnel.
 * ActivityTraceTap accepts an os_log predicate in its config, applied on the device: filtered to
   the app-launch subsystem it sends ~100 rows per launch instead of ~3000 log rows per second.
+* CoreProfileSessionTap (kdebug) filtered to the display pipeline sends ~500 events/s; one of them
+  marks every frame drawn (2026-12-15, see docs/device_notes.md "Frame-timing spike").
 """
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import logging
+import struct
+import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any
 
+from pykdebugparser.kd_buf_parser import (
+    RAW_VERSION2_BYTES,
+    RAW_VERSION_SIZE,
+    V2_EVENTS_ALIGNMENT,
+    KdHeaderV2,
+    KdThreadmap,
+)
 from pymobiledevice3.services.diagnostics import DiagnosticsService
 from pymobiledevice3.services.dvt.instruments.activity_trace_tap import (
     ActivityTraceTap,
     decode_message_format,
+)
+from pymobiledevice3.services.dvt.instruments.core_profile_session_tap import (
+    STACKSHOT_HEADER,
+    CoreProfileSessionTap,
 )
 from pymobiledevice3.services.dvt.instruments.device_info import DeviceInfo
 from pymobiledevice3.services.dvt.instruments.dvt_provider import DvtProvider
@@ -252,3 +269,85 @@ async def screenshotter(dvt_conn: Any) -> AsyncIterator[Callable[[], Awaitable[b
             await shot.__aexit__(None, None, None)
         except Exception:
             log.debug("closing a screenshot channel failed", exc_info=True)
+
+
+#: kdebug filter for the display pipeline: class 0x31 (DBG_IMG), subclass 0x80.
+DISPLAY_TRACE_FILTER = (0x31 << 24) | (0x80 << 16)
+#: kd_buf record: timestamp (mach ticks), args + thread id (skipped), debugid, cpu, unused.
+_KD_BUF = struct.Struct("<Q40xI12x")
+
+
+def kd_buf_events(data: bytes) -> list[tuple[int, int]]:
+    """(timestamp in mach ticks, debugid) of every kd_buf record in one kdebug chunk.
+
+    The first chunk starts with a header and thread map, padded to 4 KiB, before its records.
+    """
+    start = 0
+    if data.startswith(RAW_VERSION2_BYTES):
+        header = KdHeaderV2.parse(data[RAW_VERSION_SIZE : RAW_VERSION_SIZE + KdHeaderV2.SIZE])
+        start = RAW_VERSION_SIZE + KdHeaderV2.SIZE + header.number_of_threads * KdThreadmap.SIZE
+        start += -start % V2_EVENTS_ALIGNMENT
+    end = start + (len(data) - start) // _KD_BUF.size * _KD_BUF.size
+    return [(ts, debugid) for ts, debugid in _KD_BUF.iter_unpack(memoryview(data)[start:end])]
+
+
+@dataclass(frozen=True)
+class TraceChunk:
+    """kdebug events as received: ``received`` is time.monotonic() on arrival, ``events`` are
+    (device seconds, debugid) in device order."""
+
+    received: float
+    events: list[tuple[float, int]]
+
+
+class _QueuePut:
+    """The `put` that `CoreProfileSessionTap.pump_kdbuf_chunks` calls, into an asyncio queue."""
+
+    def __init__(self, q: asyncio.Queue[Any]) -> None:
+        self.q = q
+
+    def put(self, item: Any) -> None:
+        self.q.put_nowait(item)
+
+
+@asynccontextmanager
+async def display_trace(dvt_conn: Any) -> AsyncIterator[AsyncIterator[TraceChunk]]:
+    """kdebug events of the display pipeline (device-wide), one `TraceChunk` per message.
+
+    Only one kdebug session can run on the device; another owner (Instruments, tailspind) makes
+    this fail or stay silent.
+    """
+    try:
+        time_config = await CoreProfileSessionTap.get_time_config(dvt_conn)
+        tap = CoreProfileSessionTap(
+            dvt_conn, time_config, filters={DISPLAY_TRACE_FILTER}, sample_callstacks=False
+        )
+        await tap.__aenter__()
+    except Exception as exc:
+        raise translate(exc, ErrorKind.SERVICE) from exc
+    seconds_per_tick = int(time_config["numer"]) / int(time_config["denom"]) / 1e9
+    queue: asyncio.Queue[Any] = asyncio.Queue()
+    pump = asyncio.create_task(tap.pump_kdbuf_chunks(_QueuePut(queue)), name="kdebug-pump")
+
+    async def chunks() -> AsyncIterator[TraceChunk]:
+        while True:
+            data = await queue.get()
+            if data is None:
+                return
+            if isinstance(data, BaseException):
+                raise translate(data, ErrorKind.SERVICE) from data
+            if data.startswith(b"bplist") or data.startswith(STACKSHOT_HEADER):
+                continue
+            received = time.monotonic()
+            events = [(ts * seconds_per_tick, d) for ts, d in kd_buf_events(data)]
+            if events:
+                yield TraceChunk(received, events)
+
+    try:
+        yield chunks()
+    finally:
+        pump.cancel()
+        with contextlib.suppress(asyncio.CancelledError, Exception):
+            await pump
+        with contextlib.suppress(Exception):
+            await tap.__aexit__(None, None, None)

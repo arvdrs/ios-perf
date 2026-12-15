@@ -55,6 +55,7 @@ to them with **pymobiledevice3** (open source, works on macOS, Linux and Windows
 | Device memory occupied / available | DVT `sysmontap`, system attributes | |
 | Disk read / write | DVT `sysmontap`, per process byte counters | Store deltas per sample |
 | FPS, frames | DVT graphics instrument (Core Animation FPS) | Device-wide: app must be foreground |
+| Slow frames | DVT kdebug trace (`CoreProfileSessionTap`) of the display pipeline (class 0x31, subclass 0x80): event `0x318001d4` bursts once per frame drawn | Device-wide; ~500 events/s. Event identified on iOS 27.2.1, not named by Apple: an empty `slow_frames` on another iOS means it changed. Only one kdebug session per device (not with Instruments open) |
 | Network up/down per app | DVT network monitor, per process | |
 | API calls, response times, HAR | **mitmproxy** (`mitmdump --set hardump`) on the host's LAN address, port 8080; iPhone Wi-Fi proxy + trusted CA | Needs a build without certificate pinning. Device-wide: includes iOS and other apps' traffic. `network.har` is sanitized before it is kept: credential headers, cookies, secret-named or token-like query values (also in Location/Referer) redacted, bodies removed. No requests → `har` not measured, with the reason from the proxy's connection log |
 | Battery mAh, capacity, current, voltage, temperature | Diagnostics service, battery registry | Phone must **not** be charging during a run |
@@ -127,6 +128,7 @@ ios-perf-tool/
 │   │   ├── base.py
 │   │   ├── sysmon.py          # cpu, threads, ctx switches, memory, disk, device memory
 │   │   ├── graphics.py        # fps, frames
+│   │   ├── frames.py          # slow_frames from per-frame times in the display kdebug trace
 │   │   ├── network.py         # per-process bytes
 │   │   └── battery.py         # mAh, capacity, current, voltage, temperature
 │   ├── capture/
@@ -234,7 +236,9 @@ Missing values are empty, never 0 (0 means measured zero).
   says `"normalization": "per-core"` and `device.cpu` gives the core count. Confirm vs BrowserStack in M9.
 - Memory columns are **MiB** (1024² bytes), as Xcode/Instruments show "MB". `dev_mem_used_mb` =
   active + wired + compressor pages, `dev_mem_free_mb` = physical − used (16 KiB pages).
-- `fps` / `frames` are device-wide (Core Animation); `slow_frames` stays empty (no per-frame timing).
+- `fps` / `frames` are device-wide (Core Animation). `slow_frames` (our runs, decided 2026-12-15) comes
+  from the frame trace, per frame, filled (0 or more) for every second the trace ran; the slow-frame %
+  divides it by the graphics `frames` of active seconds (the two counts agree within ~3 %).
 - Disk and network units are decimal: 1 KB = 1000 bytes, 1 MB = 1000 KB (BrowserStack's convention,
   so the copied thresholds keep their meaning).
 - Binning to 1 s: counters (disk, network, frames, slow_frames) are summed, levels averaged. A source
@@ -305,7 +309,7 @@ compared with the same code (`importers/browserstack.py` maps their JSON into th
 | Memory | physFootprint (MB). Also report breakdown. |
 | Active second | A second in which the screen rendered at least 1 frame per second (fps ≥ 1), or a screenshot diff. A sample with fps < 1 but a stray frame (counter covering several seconds) is idle. |
 | Idle second | No screen change. Excluded from FPS averages (BrowserStack includes them, which deflates its average). |
-| Slow frame % | Share of active-second frames rendered slower than 16.67 ms (BrowserStack definition). From per-second counts this is an approximation; document it. |
+| Slow frame % | Share of active-second frames rendered slower than 16.67 ms (BrowserStack definition). Our runs: a frame is slow when it came > 20 ms after the previous one while the screen was animating (gap < 700 ms and a neighbouring gap ≤ 20 ms), so the first frame after a pause and isolated updates (cursor blink) are not counted; a steady < 50 fps animation counts only at its edges. Constants in `collectors/frames.py`. |
 | Frozen frame | No new frame for ≥ 700 ms while the screen should be changing. |
 | Hang | UI frozen ≥ 2 s during an active step. |
 | Memory growth | Mean footprint over the last 60 s vs the first 60 s of the scenario (exclude launch timing phase); window shrinks to a quarter of the series for short runs. |

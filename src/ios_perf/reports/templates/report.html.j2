@@ -32,14 +32,22 @@
   --good: #0aac23; --good-ink: #006c10; --warning: #fbb315; --critical: #dc3c3d; --none: #8a8a8a;
   --step: #6a4ce2; --cursor: #191919;
 }
-@media (prefers-color-scheme: dark) {
-  :root {
+{#- Dark colours apply when the viewer picks dark with the theme button, or when the system is dark
+    and the viewer has not picked light. -#}
+{%- set dark_vars -%}
     color-scheme: dark;
     --page: #0b0b0b; --surface: #191919; --ink: #efefef; --ink-2: #9c9c9c;
     --grid: #303030; --axis: #474747; --ring: rgba(255,255,255,0.10);
     --series-1: #338ced; --series-2: #e76624;
     --good: #0aac23; --good-ink: #53c556; --step: #9887ef; --cursor: #efefef;
+{%- endset %}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+{{ dark_vars }}
   }
+}
+:root[data-theme="dark"] {
+{{ dark_vars }}
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--page); color: var(--ink);
@@ -53,6 +61,13 @@ a { color: var(--series-1); }
 .muted { color: var(--ink-2); }
 .card { background: var(--surface); border: 1px solid var(--ring); border-radius: 10px;
   padding: 20px; margin: 0 0 16px; }
+header.card { position: relative; }
+.theme-toggle { position: absolute; top: 16px; right: 16px; display: inline-flex; align-items: center; gap: 6px;
+  font: inherit; font-size: 12px; color: var(--ink-2); background: transparent; cursor: pointer;
+  border: 1px solid var(--ring); border-radius: 999px; padding: 4px 10px; }
+.theme-toggle:hover { color: var(--ink); border-color: var(--axis); }
+.theme-toggle:focus-visible { outline: 2px solid var(--series-1); outline-offset: 2px; }
+#header h1 { padding-right: 110px; }
 nav.toc { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 10px 0 18px; font-size: 13px; }
 nav.toc a { color: var(--ink-2); text-decoration: none; }
 nav.toc a:hover { color: var(--ink); text-decoration: underline; }
@@ -104,14 +119,18 @@ dl.defs dd { margin: 0; color: var(--ink-2); }
   .video-panel { position: static; max-width: 320px; }
   dl.defs { grid-template-columns: 1fr; }
 }
-@media print { .video-panel, nav.toc { display: none; } .card { break-inside: avoid; } }
+@media print { .video-panel, nav.toc, .theme-toggle { display: none; } .card { break-inside: avoid; } }
 </style>
+<script>
+try { var t = localStorage.getItem("ios-perf-theme"); if (t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t); } catch (e) {}
+</script>
 </head>
 <body>
 <main>
 
 <!-- 1. Header -->
 <header class="card" id="header">
+  <button type="button" class="theme-toggle" id="theme-toggle" hidden></button>
   <h1>{{ h.app }}{% if h.version %} <span class="muted">v{{ h.version }}{% if h.build %} ({{ h.build }}){% endif %}</span>{% endif %}</h1>
   <p class="muted">Client-side performance report{% if h.source %} · {{ h.source }}{% endif %}</p>
   <div class="meta">
@@ -500,10 +519,29 @@ dl.defs dd { margin: 0; color: var(--ink-2); }
       c.update("none");
     });
   }
-  if (window.matchMedia) {
-    var mq = window.matchMedia("(prefers-color-scheme: dark)");
-    if (mq.addEventListener) mq.addEventListener("change", recolor);
+  // Light/dark: follows the system until the viewer picks one; the pick is kept in this browser.
+  var root = document.documentElement, toggle = document.getElementById("theme-toggle");
+  var mq = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
+  function isDark() {
+    var t = root.getAttribute("data-theme");
+    return t ? t === "dark" : !!(mq && mq.matches);
   }
+  function label() {
+    var dark = isDark();
+    toggle.textContent = dark ? "\u2600 Light mode" : "\u263E Dark mode";
+    toggle.setAttribute("aria-label", dark ? "Switch to light mode" : "Switch to dark mode");
+  }
+  if (toggle) {
+    toggle.hidden = false;
+    label();
+    toggle.addEventListener("click", function () {
+      var next = isDark() ? "light" : "dark";
+      root.setAttribute("data-theme", next);
+      try { localStorage.setItem("ios-perf-theme", next); } catch (e) {}
+      label(); recolor();
+    });
+  }
+  if (mq && mq.addEventListener) mq.addEventListener("change", function () { if (toggle) label(); recolor(); });
   if (video) {
     ["timeupdate", "seeked"].forEach(function (ev) {
       video.addEventListener(ev, function () { charts.forEach(function (c) { c.draw(); }); });

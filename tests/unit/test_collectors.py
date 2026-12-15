@@ -14,6 +14,7 @@ from ios_perf.collectors.battery import BatteryParser
 from ios_perf.collectors.graphics import GraphicsParser
 from ios_perf.collectors.network import NetworkParser
 from ios_perf.collectors.sysmon import PROCESS_ATTRS, SYSTEM_ATTRS, SysmonParser
+from ios_perf.session.capture import app_gone_since
 from ios_perf.session.package import build_result, capture_summary, output_name
 
 PID = 2329
@@ -149,6 +150,58 @@ def test_sysmon_pid_change_resets_baseline() -> None:
     values = p.feed({"Processes": {4000: proc(pid=4000, read=5_000_000)}})[0]
     assert values["disk_read_kb"] is None
     assert app.pid_changes == [(PID, 4000)]
+
+
+def test_sysmon_last_fresh_ignores_repeated_values() -> None:
+    now = [10.0]
+    app = AppProcess("com.apple.Preferences", "Preferences", PID)
+    p = SysmonParser(app, clock=lambda: now[0])
+    assert p.last_fresh(PID) is None
+    p.feed({"Processes": {PID: proc()}})
+    now[0] = 11.0
+    p.feed({"Processes": {37: proc(pid=37)}})  # app left out: its values are repeated
+    assert p.last_fresh(PID) == 10.0
+    assert p.last_fresh(37) is None
+    now[0] = 12.0
+    p.feed({"Processes": {PID: proc(cpu=3.0)}})
+    assert p.last_fresh(PID) == 12.0
+
+
+def test_app_gone_since() -> None:
+    assert app_gone_since(confirmed=5.0, last_fresh=None) == 5.0
+    assert app_gone_since(confirmed=5.0, last_fresh=7.5) == 7.5  # listed after the last check
+    assert app_gone_since(confirmed=9.0, last_fresh=7.5) == 9.0  # unchanged but seen alive at 9
+
+
+def test_clear_app_values_keeps_device_values() -> None:
+    cap = capture()
+    assert cap.clear_app_values(8.0, 11.0) == 3  # records at 9, 10, 11
+    by_t = {r.t: r.values for r in cap.records}
+    for t in (9.0, 10.0, 11.0):
+        assert by_t[t]["cpu_pct"] is None and by_t[t]["mem_footprint_mb"] is None
+        assert by_t[t]["fps"] is not None and by_t[t]["battery_pct"] == 90.0
+    assert by_t[8.0]["cpu_pct"] == 10.0 and by_t[12.0]["cpu_pct"] == 10.0
+
+
+def test_app_crash_clears_repeated_values_and_counts_as_not_running() -> None:
+    """The app dies at ~8.3 s (last listed at 8 s); the watcher sees a new PID at 10.6 s."""
+    cap = capture()
+    cap.start_mono = 100.0
+    gone = app_gone_since(confirmed=106.0, last_fresh=108.0)
+    assert cap.clear_app_values(gone - cap.start_mono, 110.6 - cap.start_mono) == 2
+    cap.process.set_pid(None, now=gone)
+    cap.process.set_pid(5678, now=110.6)
+    cap.records.append(Record(10.8, {"cpu_pct": 40.0, "mem_footprint_mb": 70.0}))  # new process
+    df = cap.timeseries()
+    assert pd.isna(df.loc[9, "cpu_pct"])  # repeated value cleared
+    assert df.loc[10, "cpu_pct"] == 40.0  # only the new process's reading
+    assert df.loc[8, "cpu_pct"] == 10.0 and df.loc[12, "cpu_pct"] == 10.0
+    assert df.loc[9, "fps"] == 0.0  # device-wide values stay
+    summary = capture_summary(cap, df)
+    assert summary["appNotRunning"] == [[8, 10]]
+    sysmon = summary["collectors"]["sysmon"]["columns"]  # type: ignore[index]
+    assert sysmon["cpu_pct"]["maxGapS"] == 0  # not running is not a collection gap
+    assert cap.process.pid_changes == [(1234, None), (None, 5678)]
 
 
 def test_sysmon_app_not_running_and_junk_rows() -> None:

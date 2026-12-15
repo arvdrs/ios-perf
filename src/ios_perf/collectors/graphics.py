@@ -1,7 +1,7 @@
 """Frames per second from the Instruments graphics channel (Core Animation, whole display).
 
 The value is device-wide: it describes the app only while the app is in the foreground. The
-channel gives no per-frame durations, so ``slow_frames`` stays empty (Not measured).
+channel gives no per-frame durations; ``slow_frames`` comes from the frame trace (`frames.py`).
 """
 
 from __future__ import annotations

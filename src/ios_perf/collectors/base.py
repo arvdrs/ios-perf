@@ -1,7 +1,8 @@
 """Collector contract.
 
 A collector reads one data source for the whole run and calls ``emit(values)`` whenever it has a
-sample; the session stamps the time and bins everything to 1 s rows. Each collector splits into a
+sample; the session stamps the time (or uses ``at``, a time.monotonic() value, for a source with
+its own timestamps) and bins everything to 1 s rows. Each collector splits into a
 pure parser (unit-tested with recorded payloads) and a small async loop that owns the channel.
 
 All collectors of a run share one tunnel and one Instruments connection (one tunnel per process).
@@ -12,11 +13,15 @@ from __future__ import annotations
 import logging
 import time
 from abc import ABC, abstractmethod
-from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import Protocol
 
 Values = dict[str, float | None]
-Emit = Callable[[Values], None]
+
+
+class Emit(Protocol):
+    def __call__(self, values: Values, at: float | None = None) -> None: ...
+
 
 #: Memory columns are MiB (1024² bytes), the unit Xcode and Instruments show as "MB".
 MIB = 1024 * 1024
