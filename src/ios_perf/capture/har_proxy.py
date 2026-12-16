@@ -20,6 +20,7 @@ import logging
 import re
 import signal
 import socket
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -195,6 +196,18 @@ def lan_address() -> str | None:
     return None
 
 
+def local_name() -> str | None:
+    """This Mac's Bonjour name (``<name>.local``), which survives DHCP address changes.
+
+    Only offered on macOS, where Bonjour is always on; on Linux it needs avahi, so the address
+    is safer there.
+    """
+    if sys.platform != "darwin":
+        return None
+    host = socket.gethostname().split(".")[0]
+    return f"{host}.local" if host and host != "localhost" else None
+
+
 def mitmdump_command(mitmdump: str, host: str, port: int, raw_har: Path) -> list[str]:
     return [
         mitmdump,
@@ -327,6 +340,14 @@ class HarProxy:
                 self.stats.error = "mitmdump did not stop in time; the HAR may be missing"
         self._read_log()
         self._write_sanitized()
+
+    def live(self) -> ProxyLog:
+        """Connections so far (the log is written as they happen)."""
+        try:
+            text = self.log_path.read_text(errors="replace")
+        except OSError:
+            return ProxyLog()
+        return parse_proxy_log(text, self.stats.address)
 
     def _read_log(self) -> None:
         try:

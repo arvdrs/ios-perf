@@ -24,6 +24,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, TextIO
 
+from ios_perf import events
 from ios_perf.app.launch import DEFAULT_BACKGROUND_APP
 from ios_perf.model import Threshold
 from ios_perf.session import control
@@ -89,6 +90,7 @@ class RunSession:
         if self.stopping:
             raise StepError("the run is stopping")
         mark = self.capture.steps.mark(name)
+        events.emit("step", name=mark.name, t=mark.t)
         log.info("▶ step %r at %s", mark.name, _clock(mark.t))
         if self.cursor is not None:
             if not self.cursor.advance(mark.name):
@@ -102,6 +104,7 @@ class RunSession:
     def request_stop(self, why: str) -> None:
         if not self.stopping:
             self.stopping = True
+            events.emit("phase", phase="stopping", why=why)
             log.info("stopping (%s)…", why)
             self.stop.set()
 
@@ -121,9 +124,17 @@ class RunSession:
 
     # -- control server --------------------------------------------------------------------------
 
-    async def handle(self, route: str, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+    def frame(self) -> bytes | None:
+        cap = self.capture
+        video = cap.artifacts.video if cap is not None and cap.artifacts is not None else None
+        return video.latest if video is not None else None
+
+    async def handle(self, route: str, body: dict[str, Any]) -> tuple[int, control.Reply]:
         if route == "GET /status":
             return 200, self.status()
+        if route == "GET /frame":
+            png = self.frame()
+            return (200, png) if png else (204, {})
         if route == "POST /step":
             name = body.get("name")
             if not isinstance(name, str):
@@ -207,6 +218,14 @@ class RunSession:
             started=capture.start.isoformat(),
         )
         control.write_state(self.state)
+        events.emit(
+            "recording",
+            resultsDir=str(out_dir),
+            video=capture.artifacts is not None and capture.artifacts.video is not None,
+            durationS=self.options.duration_s,
+            pid=os.getpid(),
+        )
+        events.emit("phase", phase="recording")
         until = f"for {self.options.duration_s:.0f} s" if self.options.duration_s else ""
         log.info("recording %s to %s %s", capture.app.name or capture.app.bundle_id, out_dir, until)
         log.info("mark steps from another terminal: ios-perf step <name>;  stop: ios-perf stop")
@@ -255,8 +274,10 @@ class RunSession:
 def run(options: RunOptions) -> Path:
     """Record a session and write its result package. Returns the results folder."""
     session = RunSession(options)
+    events.emit("phase", phase="preparing")
     try:
         capture, out_dir = asyncio.run(session.record())
+        events.emit("phase", phase="packaging", resultsDir=str(out_dir))
         write_package(
             capture,
             out_dir,
@@ -268,6 +289,8 @@ def run(options: RunOptions) -> Path:
     finally:
         if session.state is not None:
             control.remove_state(session.state)
+    events.emit("done", resultsDir=str(out_dir))
+    events.emit("phase", phase="done")
     return out_dir
 
 

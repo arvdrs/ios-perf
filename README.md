@@ -60,6 +60,33 @@ ios-perf doctor --mount-ddi      # mount the Developer Disk Image if services ne
 
 No root and no `tunneld` are needed: iOS 17+ developer services use an in-process tunnel.
 
+## Use it from the browser (`ios-perf ui`)
+
+```bash
+ios-perf ui                    # opens http://127.0.0.1:8765/?token=… in the default browser
+ios-perf ui --no-browser       # print the link only (e.g. a Linux box without a desktop session)
+ios-perf ui --port 0           # any free port, if 8765 is taken
+```
+
+A local web page that does what the commands below do, with buttons:
+
+1. **Live test**: pick the iPhone on the left, then the app. A panel asks for the test name
+   (usually the build), steps (mark as you go, a journey file from `journeys/`, or type them),
+   launch timing and what to capture, and runs the `doctor` checks. **Start test**.
+2. The session screen says what to do: *Hands off the phone* while launches are timed, then
+   *Recording: use the app now*. The phone's screen shows in the middle (about one picture a
+   second, from the video capture; it is a view, not remote control). Mark steps in the right
+   panel; **Stop & build report** ends the test.
+3. When the report is built: open it, or **Compare with previous run** (the last run of the same
+   app). **Runs** lists every result package; **Compare** puts any two side by side and adds the
+   comparison to the newer run's `report.html`.
+
+The page is served only on 127.0.0.1. It opens with the link printed at start (a random token,
+kept in `~/.ios-perf/ui_token`, 0600), which sets a cookie; nothing is loaded from the internet.
+Each test runs as its own `ios-perf run` process, so Ctrl+C in the terminal, the page's Stop and
+a closed browser tab all still leave a complete result package. Closing `ios-perf ui` stops a
+running test the same way.
+
 ## Record a session
 
 ```bash

@@ -63,8 +63,7 @@
   --none: #8b919c; --none-bg: #eef0f3;
   --step: #6a4ce2; --cursor: #16181d; --accent: #1f6fd6;
 }
-{#- Dark colours apply when the viewer picks dark with the theme button, or when the system is dark
-    and the viewer has not picked light. -#}
+{#- Light by default (decided 2026-12-16); dark only when the viewer picks it with the theme button. -#}
 {%- set dark_vars -%}
     color-scheme: dark;
     --page: #0d0f12; --surface: #171a1f; --ink: #eceef1; --ink-2: #a3a9b3; --ink-3: #7d838d;
@@ -77,11 +76,6 @@
     --none: #7d838d; --none-bg: #242830;
     --step: #9887ef; --cursor: #eceef1; --accent: #5a9bf2;
 {%- endset %}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-{{ dark_vars }}
-  }
-}
 :root[data-theme="dark"] {
 {{ dark_vars }}
 }
@@ -951,7 +945,7 @@ try { var t = localStorage.getItem("ios-perf-theme"); if (t === "light" || t ===
     render();
   }
 
-  // ---- Light/dark: follows the system until the viewer picks one; the pick is kept in this browser.
+  // ---- Light by default; the viewer's pick of dark (or back to light) is kept in this browser.
   function recolor() {
     charts.forEach(function (c) {
       c.data.datasets.forEach(function (ds) { ds.borderColor = ds.backgroundColor = css(ds.colorVar); });
@@ -962,11 +956,7 @@ try { var t = localStorage.getItem("ios-perf-theme"); if (t === "light" || t ===
     });
   }
   var root = document.documentElement, toggle = document.getElementById("theme-toggle");
-  var mq = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
-  function isDark() {
-    var t = root.getAttribute("data-theme");
-    return t ? t === "dark" : !!(mq && mq.matches);
-  }
+  function isDark() { return root.getAttribute("data-theme") === "dark"; }
   function label() {
     var dark = isDark();
     toggle.textContent = dark ? "☀ Light mode" : "☾ Dark mode";
@@ -982,7 +972,6 @@ try { var t = localStorage.getItem("ios-perf-theme"); if (t === "light" || t ===
       label(); recolor();
     });
   }
-  if (mq && mq.addEventListener) mq.addEventListener("change", function () { if (toggle) label(); recolor(); });
 })();
 </script>
 </body>

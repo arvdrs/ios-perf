@@ -192,6 +192,33 @@ async def app_info(lockdown: Any, bundle_id: str) -> AppInfo | None:
     )
 
 
+@dataclass(frozen=True)
+class InstalledApp:
+    bundle_id: str
+    name: str | None
+    version: str | None
+    build: str | None
+
+
+async def installed_apps(lockdown: Any) -> list[InstalledApp]:
+    """User-installed apps (App Store, TestFlight, enterprise and development builds), by name."""
+    try:
+        async with InstallationProxyService(lockdown=lockdown) as proxy:
+            apps = await proxy.get_apps(application_type="User")
+    except Exception as exc:
+        raise translate(exc, ErrorKind.SERVICE) from exc
+    out = [
+        InstalledApp(
+            bundle_id=bundle_id,
+            name=app.get("CFBundleDisplayName") or app.get("CFBundleName"),
+            version=app.get("CFBundleShortVersionString"),
+            build=app.get("CFBundleVersion"),
+        )
+        for bundle_id, app in apps.items()
+    ]
+    return sorted(out, key=lambda a: ((a.name or a.bundle_id).lower(), a.bundle_id))
+
+
 #: iOS's own launch measurement signposts (what Xcode's launch metrics are built on).
 LAUNCH_SUBSYSTEM = "com.apple.app_launch_measurement"
 LAUNCH_CATEGORY = "ApplicationLaunch"

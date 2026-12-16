@@ -185,6 +185,14 @@ Open questions for M3/M4:
   on one channel serialize; two channels staggered by 0.4 s gave 2.7–6 captured fps
   (6 fps on a mostly static Chrome screen, smaller PNGs). ~22 MB/s over the tunnel did not cause
   gaps in sysmon/graphics/network/battery (60 s run: max gap 1 s, first values within 2 s).
+  **2026-12-16: the screenshot service can get stuck.** After about an hour of runs (launch timing,
+  a cancelled run), every `get_screenshot()` hung with no error: the channel opened at once, no PNG
+  came back, on new connections and for every app, while sysmon, graphics, energy and the frame
+  trace on the same DVT connection kept working. A run then had 0 frames and ffmpeg failed with
+  "Output file does not contain any stream". Cause unknown; restarting the iPhone is the fix to try.
+  Since then each screenshot has a 15 s limit (`video.SHOT_TIMEOUT_S`), a stuck channel stops and
+  is reported in words, `doctor` takes one screenshot ("Screen capture (video)", WARN when none
+  comes in 10 s) and `run --events` reports frames live so the UI warns while recording.
 * **HAR.** `enable_http_archive_logging` does not give a HAR without an Apple-private entitlement
   (apps log `Entitled for HAR logging … = 0`). CFNetwork's "Summary" log lines
   (`Task <uuid> summary for task success {transaction_duration_ms=…, response_status=…}`) give

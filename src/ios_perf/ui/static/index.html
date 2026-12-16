@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ios-perf · Live test</title>
+<link rel="icon" href="/static/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="#/live" aria-label="ios-perf home">
+    <img src="/static/logo.svg" alt="" width="26" height="26">
+    <span class="brand-name">ios-perf</span>
+    <span class="brand-tag">Live performance</span>
+  </a>
+  <nav class="topnav" aria-label="Main">
+    <a href="#/live" data-nav="live">Live test</a>
+    <a href="#/runs" data-nav="runs">Runs</a>
+    <a href="#/compare" data-nav="compare">Compare</a>
+  </nav>
+  <div class="topbar-right">
+    <a class="session-pill hidden" id="session-pill" href="#/session">
+      <span class="rec-dot"></span><span id="session-pill-text">Test running</span>
+    </a>
+    <span class="version" id="version"></span>
+  </div>
+</header>
+<main id="view" tabindex="-1"></main>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+<script src="/static/app.js"></script>
+</body>
+</html>

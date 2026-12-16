@@ -6,7 +6,8 @@ state file and send the token in ``X-Ios-Perf-Token``; requests without it are r
 local users cannot mark steps or stop a run. The state file is removed when the result package is
 written, which is how `ios-perf stop` knows the run has finished.
 
-Endpoints: ``GET /status``, ``POST /step`` (``{"name": ...}``), ``POST /stop``.
+Endpoints: ``GET /status``, ``POST /step`` (``{"name": ...}``), ``POST /stop``, and
+``GET /frame`` (the newest screenshot as PNG, for the UI's live view; 204 when there is none).
 """
 
 from __future__ import annotations
@@ -35,7 +36,9 @@ MAX_BODY_BYTES = 4096
 CLIENT_TIMEOUT_S = 5.0
 READ_TIMEOUT_S = 5.0
 
-Handler = Callable[[str, dict[str, Any]], Awaitable[tuple[int, dict[str, Any]]]]
+#: A handler answers JSON (a dict) or a PNG image (bytes).
+Reply = dict[str, Any] | bytes
+Handler = Callable[[str, dict[str, Any]], Awaitable[tuple[int, Reply]]]
 
 
 class ControlError(RuntimeError):
@@ -125,13 +128,22 @@ def select_run(udid: str | None = None) -> RunState:
 # --------------------------------------------------------------------------- server
 
 
-def _response(status: int, body: dict[str, Any]) -> bytes:
-    reason = {200: "OK", 400: "Bad Request", 401: "Unauthorized", 404: "Not Found"}.get(
-        status, "Conflict" if status == 409 else "Error"
-    )
-    payload = json.dumps(body).encode()
+def _response(status: int, body: Reply) -> bytes:
+    reason = {
+        200: "OK",
+        204: "No Content",
+        400: "Bad Request",
+        401: "Unauthorized",
+        404: "Not Found",
+    }.get(status, "Conflict" if status == 409 else "Error")
+    if isinstance(body, bytes):
+        payload, kind = body, "image/png"
+    else:
+        payload, kind = json.dumps(body).encode(), "application/json"
+    if status == 204:
+        payload = b""
     head = (
-        f"HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\n"
+        f"HTTP/1.1 {status} {reason}\r\nContent-Type: {kind}\r\n"
         f"Content-Length: {len(payload)}\r\nConnection: close\r\n\r\n"
     )
     return head.encode() + payload
@@ -236,6 +248,23 @@ def request(
     except (urllib.error.URLError, TimeoutError, ConnectionError) as exc:
         raise ControlError(f"cannot reach the run (pid {state.pid}): {exc}") from exc
     return reply if isinstance(reply, dict) else {}
+
+
+def request_frame(state: RunState) -> bytes | None:
+    """The run's newest screenshot (PNG), or None when it has none (yet)."""
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{state.port}/frame", method="GET", headers={TOKEN_HEADER: state.token}
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=CLIENT_TIMEOUT_S) as resp:
+            if resp.status == 204:
+                return None
+            data: bytes = resp.read()
+            return data or None
+    except urllib.error.HTTPError as exc:
+        raise ControlError(f"run answered HTTP {exc.code}") from exc
+    except (urllib.error.URLError, TimeoutError, ConnectionError) as exc:
+        raise ControlError(f"cannot reach the run (pid {state.pid}): {exc}") from exc
 
 
 def wait_finished(state: RunState, timeout_s: float = 300.0, poll_s: float = 0.5) -> bool:

@@ -63,7 +63,7 @@ to them with **pymobiledevice3** (open source, works on macOS, Linux and Windows
 | Energy impact per app (CPU, GPU, display, network, location, overhead) | DVT Energy gauge (`com.apple.xcode.debug-gauge-data-providers.Energy`, Xcode's Energy Impact), per PID, polled 1/s | **Decided 2026-12-15** as the per-app power measure (BrowserStack's "Application Battery" mAh is an undisclosed estimate). A unitless score, **not mAh**; valid while charging. First sample of a gauge (age 0) is a warm-up and dropped |
 | App size | Installation proxy (static + dynamic disk usage) | |
 | Launch / kill app, cold / warm launch time | DVT process control + iOS's own launch signposts (`com.apple.app_launch_measurement`, via the DVT activity-trace tap, filtered on the device) | Repeat 3 to 5 times (default 5) |
-| Video | DVT screenshot (full PNG, ~0.8 s each) on 2 staggered channels → ffmpeg (libx264, 960 px high, 5 fps constant timeline) | ≈ 2.7–6 captured fps; each frame is held until the next, so video time = run time from `videoOffsetS`; actual fps in `capture.json` |
+| Video | DVT screenshot (full PNG, ~0.8 s each) on 2 staggered channels → ffmpeg (libx264, 960 px high, 5 fps constant timeline) | ≈ 2.7–6 captured fps; each frame is held until the next, so video time = run time from `videoOffsetS`; actual fps in `capture.json`. The iPhone's screenshot service can hang (seen 2026-12-16; restart the phone): 15 s limit per shot, `doctor` checks one, the UI warns live |
 | Device logs | **os_trace relay** (structured; the plain syslog relay went silent on iOS 27.2.1) | Kept: non-Debug lines from the app's PID/executable or naming its bundle ID; written in syslog text format |
 | Crash reports | Crash report copy service | List before, flush + list after, pull new `<Executable>-*.ips` into `crashlogs/` |
 | Device info | Lockdown | Model, iOS version, chip, RAM, resolution, UDID |
@@ -113,7 +113,8 @@ ios-perf-tool/
 ├── README.md
 ├── pyproject.toml
 ├── src/ios_perf/
-│   ├── cli.py                 # Typer app: doctor, run, step, stop, report, compare
+│   ├── cli.py                 # Typer app: doctor, run, step, stop, report, compare, ui
+│   ├── events.py              # `run --events`: progress as JSON lines on stdout (for the UI)
 │   ├── doctor.py              # doctor check engine over a DeviceProbe (no pymobiledevice3 import)
 │   ├── config.py              # thresholds, sample rates, paths (YAML + env overrides)
 │   ├── tools.py               # finds ffmpeg / mitmdump: env var, PATH, pip packages (no root)
@@ -161,8 +162,15 @@ ios-perf-tool/
 │   │   ├── headlines.py       # each section's headline numbers, shared by report.html and summary.docx
 │   │   ├── docx_summary.py    # summary.docx
 │   │   └── templates/report.html.j2
-│   └── importers/
-│       └── browserstack.py    # parse a BrowserStack report package into our result model
+│   ├── importers/
+│   │   └── browserstack.py    # parse a BrowserStack report package into our result model
+│   └── ui/                    # `ios-perf ui`: local web page (stdlib HTTP server, no framework)
+│       ├── server.py          # 127.0.0.1 server, token link → cookie, JSON API, result files
+│       ├── runner.py          # one `ios-perf run --events` child at a time; its events → state
+│       ├── devices.py         # device list + installed apps (lockdown only, no tunnel), doctor child
+│       ├── runs.py            # result packages list, compare (reports.build with a baseline)
+│       ├── models.py          # iPhone marketing names
+│       └── static/            # index.html, app.js, app.css, logo.svg (no CDN, system fonts)
 ├── plugins/
 │   └── instruments_validation/   # macOS-only, optional, never imported by src/
 ├── tests/
@@ -188,7 +196,30 @@ ios-perf stop                                      # end run, pull logs/crashes,
 ios-perf report <results_dir>                      # rebuild report from saved data
 ios-perf compare <run_a_dir> <run_b_dir>           # build-to-build comparison
 ios-perf import-browserstack <zip_or_dir>          # convert a BrowserStack package to our format
+ios-perf ui [--port 8765] [--no-browser]           # the same, from a local web page (below)
 ```
+
+**Decided 2026-12-16: `ios-perf ui`**, a local web page for testers who should not need the
+commands. Layout follows a device-cloud "live" flow (device rail → app grid → start panel → session
+workspace with a phone frame, a tool rail and a step panel → result card), with our own branding,
+system fonts and no third-party names or assets. Rules:
+- The UI process **never opens a tunnel** (one per process): each test is a child
+  `ios-perf run --events` (progress as JSON lines on stdout, log on stderr); doctor is a child
+  `ios-perf doctor --json`. The UI itself only uses lockdown (device list, installed apps).
+- Steps go through the run's control server; **stop = SIGINT** to the child (same as Ctrl+C), so a
+  stop always writes the package. A second SIGINT before recording cancels.
+- The phone frame shows the video capture's newest PNG (`GET /frame` on the control server):
+  no extra device load, a view only (remote control needs WDA, Phase 2).
+- Security: listens on 127.0.0.1 only; Host header checked; access by a token link
+  (`~/.ios-perf/ui_token`, 0600; next to `IOS_PERF_STATE_DIR` when set) that sets an HttpOnly,
+  SameSite=Strict cookie; POSTs must be JSON; result files served only from inside `results/`.
+- Compare = `reports.build.build_reports(run, baseline)`: it rewrites the newer run's `report.html`
+  with the comparison section.
+- While recording, `run --events` sends `capture` events every 3 s (video frames, time since the
+  last frame, proxy connections from the iPhone; no URLs). The session screen warns when the
+  iPhone sends no screen images or no traffic reaches the proxy, while the tester can still act;
+  the result card lists each requested artifact that is missing, with the reason from
+  `capture.json`. The proxy address is shown before the test starts (`<name>.local` on macOS).
 
 An optional `--journey` YAML lists expected step names so the tester gets prompts and names stay
 consistent across runs:

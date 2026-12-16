@@ -7,6 +7,7 @@ the fix when that fails.
 
 from __future__ import annotations
 
+import asyncio
 import time
 from typing import Any
 
@@ -14,7 +15,7 @@ from pymobiledevice3.services.dvt.instruments.device_info import DeviceInfo
 from pymobiledevice3.services.dvt.instruments.dvt_provider import DvtProvider
 from pymobiledevice3.services.mobile_image_mounter import MobileImageMounterService, auto_mount
 
-from ios_perf.device import connection, info
+from ios_perf.device import connection, info, instruments
 from ios_perf.device.types import (
     BatteryState,
     DeveloperServices,
@@ -27,6 +28,8 @@ from ios_perf.device.types import (
 
 #: Seconds the device waits for the tester to tap Trust (doctor's own timeout is a bit longer).
 PAIR_WAIT_S = 80.0
+#: A screenshot takes ~0.8 s; none in this time means the iPhone's screenshot service is stuck.
+SCREENSHOT_WAIT_S = 10.0
 
 
 async def dvt_round_trip(provider: Any) -> tuple[int, int | None]:
@@ -41,6 +44,23 @@ async def dvt_round_trip(provider: Any) -> tuple[int, int | None]:
         raise connection.translate(exc, ErrorKind.SERVICE) from exc
     cpus = hardware.get("numberOfCpus") if isinstance(hardware, dict) else None
     return len(processes), None if cpus is None else int(cpus)
+
+
+async def screenshot_probe(
+    provider: Any, timeout_s: float = SCREENSHOT_WAIT_S
+) -> tuple[float | None, str | None]:
+    """Take one screenshot: (seconds, None) or (None, why not)."""
+    start = time.monotonic()
+    try:
+        async with instruments.dvt(provider) as conn, instruments.screenshotter(conn) as take:
+            png = await asyncio.wait_for(take(), timeout_s)
+    except TimeoutError:
+        return None, f"no screenshot from the iPhone in {timeout_s:.0f} s"
+    except DeviceError as exc:
+        return None, exc.message
+    if not png:
+        return None, "the iPhone returned an empty screenshot"
+    return round(time.monotonic() - start, 2), None
 
 
 async def mounted_images(lockdown: Any) -> MountedImages:
@@ -75,11 +95,15 @@ class LiveProbe:
         start = time.monotonic()
         async with connection.developer_provider(udid, ios_version) as provider:
             processes, cpus = await dvt_round_trip(provider)
+            connect_s = round(time.monotonic() - start, 2)
+            shot_s, shot_error = await screenshot_probe(provider)
         return DeveloperServices(
             processes=processes,
             cpu_count=cpus,
             tunnel=connection.needs_tunnel(ios_version),
-            connect_s=round(time.monotonic() - start, 2),
+            connect_s=connect_s,
+            screenshot_s=shot_s,
+            screenshot_error=shot_error,
         )
 
     async def mounted_images(self, udid: str) -> MountedImages:

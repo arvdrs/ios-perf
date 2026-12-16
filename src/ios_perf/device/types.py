@@ -73,6 +73,9 @@ class DeveloperServices:
     cpu_count: int | None
     tunnel: bool  # an iOS 17+ tunnel was used
     connect_s: float  # time to open the tunnel (or lockdown) and the DVT channel
+    #: One screenshot (the video's source): seconds it took, or why there was none.
+    screenshot_s: float | None = None
+    screenshot_error: str | None = None
 
 
 @dataclass(frozen=True)

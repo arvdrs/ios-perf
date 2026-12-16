@@ -206,6 +206,57 @@ def test_video_capture_encodes_mp4(tmp_path: Path) -> None:
     assert summary["offsetS"] == 0.0 and summary["channels"] == 2
 
 
+@pytest.mark.skipif(ffmpeg_path() is None, reason="ffmpeg not installed")
+def test_stuck_screenshots_give_a_clear_error(tmp_path: Path) -> None:
+    """The iPhone's screenshot service can stop answering: no hang, no ffmpeg error, no file."""
+
+    async def main() -> tuple[VideoCapture, dict[str, Any]]:
+        video = VideoCapture(tmp_path, str(ffmpeg_path()), shot_timeout_s=0.3)
+
+        async def stuck() -> bytes:
+            await asyncio.sleep(3600)
+            return b""
+
+        await asyncio.wait_for(video.run([stuck, stuck]), 3)  # both channels give up
+        live = video.live()
+        await video.finish(time.monotonic())
+        return video, live
+
+    video, live = asyncio.run(main())
+    assert live == {"frames": 0, "lastFrameAgoS": None, "stalled": True}
+    assert video.stats.error is not None
+    assert "stopped returning screenshots" in video.stats.error
+    assert "ffmpeg" not in video.stats.error and not video.path.exists()
+    assert video.summary(0.0)["stalled"] is True
+
+
+@pytest.mark.skipif(ffmpeg_path() is None, reason="ffmpeg not installed")
+def test_one_stuck_channel_keeps_the_other(tmp_path: Path) -> None:
+    frame = png(64, 128, (10, 200, 10))
+
+    async def main() -> VideoCapture:
+        video = VideoCapture(tmp_path, str(ffmpeg_path()), shot_timeout_s=0.3)
+
+        async def ok() -> bytes:
+            await asyncio.sleep(0.1)
+            return frame
+
+        async def stuck() -> bytes:
+            await asyncio.sleep(3600)
+            return b""
+
+        task = asyncio.create_task(video.run([ok, stuck]))
+        await asyncio.sleep(2.5)
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        await video.finish(time.monotonic())
+        return video
+
+    video = asyncio.run(main())
+    assert video.stats.stalled and video.stats.error is None
+    assert video.stats.frames > 5 and video.path.stat().st_size > 0
+
+
 # --------------------------------------------------------------------------- HAR
 
 
@@ -460,3 +511,25 @@ def test_values_that_look_like_credentials_are_redacted() -> None:
         "application/json",
         f"https://a.example.com/?code={REDACTED}&p=1",
     ]
+
+
+def test_live_proxy_count_and_artifact_progress(tmp_path: Path) -> None:
+    from ios_perf.session.artifacts import ArtifactCapture, ArtifactOptions
+
+    proxy = HarProxy(tmp_path, "mitmdump")
+    proxy.stats.address = "10.0.0.2"
+    assert proxy.live().connections == 0  # no log yet
+    proxy.log_path.write_text(
+        "[12:00:00.000][10.0.0.2:5000] client connect\n"  # our own start-up check: skipped
+        "[12:00:01.000][10.0.0.9:6100] client connect\n"
+        "[12:00:01.100][10.0.0.9:6101] client connect\n"
+    )
+    seen = proxy.live()
+    assert seen.connections == 2 and seen.clients == ("10.0.0.9",)
+
+    cap = ArtifactCapture(ArtifactOptions(har=True), tmp_path, "App", "com.example.app")
+    cap.har = proxy
+    cap.start_mono = time.monotonic()
+    live = cap.live()
+    assert live["proxy"] == {"connections": 2, "clients": ["10.0.0.9"], "untrustedHosts": []}
+    assert "video" not in live

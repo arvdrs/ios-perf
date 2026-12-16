@@ -41,6 +41,7 @@ PAIR_TIMEOUT_S = 90.0
 MOUNT_TIMEOUT_S = 600.0
 
 LOW_BATTERY_PCT = 20
+SCREENSHOT_TITLE = "Screen capture (video)"
 HOT_BATTERY_C = 40.0
 DEVELOPER_MODE_MIN_IOS = 16
 UDID_ENV = "IOS_PERF_UDID"
@@ -138,6 +139,7 @@ class Doctor:
             ("tunnel", "Developer tunnel (iOS 17+)"),
             ("developer_services", "Developer services (Instruments)"),
             ("ddi", "Developer Disk Image"),
+            ("screenshots", SCREENSHOT_TITLE),
             ("charging", "Not charging"),
             ("battery", "Battery level and temperature"),
         ]
@@ -327,6 +329,7 @@ class Doctor:
         if tunnel_failed:
             self._add("developer_services", dvt_title, Status.SKIP, "the tunnel did not open")
             self._add("ddi", "Developer Disk Image", Status.SKIP, "the tunnel did not open")
+            self._add("screenshots", SCREENSHOT_TITLE, Status.SKIP, "the tunnel did not open")
             return
 
         images, images_error = await self._images(udid)
@@ -352,6 +355,30 @@ class Doctor:
                 "Mount the Developer Disk Image: `ios-perf doctor --mount-ddi` (needs Internet).",
             )
         self._report_images(images, images_error, services_ok=services is not None)
+        self._check_screenshots(services)
+
+    def _check_screenshots(self, services: DeveloperServices | None) -> None:
+        if services is None:
+            self._add(
+                "screenshots", SCREENSHOT_TITLE, Status.SKIP, "developer services did not answer"
+            )
+        elif services.screenshot_s is not None:
+            self._add(
+                "screenshots",
+                SCREENSHOT_TITLE,
+                Status.PASS,
+                f"a screenshot in {services.screenshot_s:.1f} s",
+            )
+        elif services.screenshot_error is not None:
+            self._add(
+                "screenshots",
+                SCREENSHOT_TITLE,
+                Status.WARN,
+                f"{services.screenshot_error}: the video and the live screen would be empty",
+                "Restart the iPhone (power off and on), unlock it, then check again.",
+            )
+        else:
+            self._add("screenshots", SCREENSHOT_TITLE, Status.SKIP, "not checked")
 
     async def _images(self, udid: str) -> tuple[MountedImages | None, DeviceError | None]:
         try:
