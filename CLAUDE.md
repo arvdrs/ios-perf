@@ -466,7 +466,8 @@ Must open offline in any browser. Must render the BrowserStack fixture via the i
 - GitLab CI (Linux runner): ruff, black --check, mypy (analysis/reports), pytest (unit only).
 - **Weekly Linux check** on a physical Linux machine with the iPhone connected: `ios-perf doctor`
   and one full manual run. Record issues in `docs/linux_notes.md`.
-- Small PRs, one milestone task each. Update this file when a decision changes.
+- Small commits, one milestone task each, pushed straight to `main` (decided 2026-12-16: one
+  developer, no review, no CI on GitHub; no branches or PRs). Update this file when a decision changes.
 - Log with `logging` (no prints); a `--verbose` flag raises the level.
 - Any long-running capture must stop cleanly on Ctrl+C and still write partial results.
 
