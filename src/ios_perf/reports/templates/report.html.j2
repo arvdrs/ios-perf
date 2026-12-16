@@ -5,17 +5,17 @@
 {%- set counts = ctx.counts -%}
 {%- set has_video = r.availability.video and r.artifacts.video -%}
 {%- macro status(s) -%}
-  {%- if s == "pass" -%}<span class="chip good"><span class="ic" aria-hidden="true">✓</span>Pass</span>
-  {%- elif s == "warn" -%}<span class="chip warning"><span class="ic" aria-hidden="true">!</span>Warning</span>
-  {%- elif s == "fail" -%}<span class="chip critical"><span class="ic" aria-hidden="true">✕</span>Fail</span>
-  {%- else -%}<span class="chip none"><span class="ic" aria-hidden="true">–</span>Not measured</span>
+  {%- if s == "pass" -%}<span class="chip good"><i aria-hidden="true"></i>Pass</span>
+  {%- elif s == "warn" -%}<span class="chip warning"><i aria-hidden="true"></i>Warning</span>
+  {%- elif s == "fail" -%}<span class="chip critical"><i aria-hidden="true"></i>Fail</span>
+  {%- else -%}<span class="chip none"><i aria-hidden="true"></i>Not measured</span>
   {%- endif -%}
 {%- endmacro -%}
 {%- macro verdict(v) -%}
-  {%- if v == "better" -%}<span class="chip good"><span class="ic" aria-hidden="true">▲</span>Better</span>
-  {%- elif v == "worse" -%}<span class="chip critical"><span class="ic" aria-hidden="true">▼</span>Worse</span>
-  {%- elif v == "same" -%}<span class="chip none"><span class="ic" aria-hidden="true">=</span>Same</span>
-  {%- else -%}<span class="chip none"><span class="ic" aria-hidden="true">–</span>Not comparable</span>
+  {%- if v == "better" -%}<span class="chip good"><i aria-hidden="true"></i>Better</span>
+  {%- elif v == "worse" -%}<span class="chip critical"><i aria-hidden="true"></i>Worse</span>
+  {%- elif v == "same" -%}<span class="chip none"><i aria-hidden="true"></i>Same</span>
+  {%- else -%}<span class="chip none"><i aria-hidden="true"></i>Not comparable</span>
   {%- endif -%}
 {%- endmacro -%}
 {#- One headline number. ``key`` names a threshold: its status colours the number. -#}
@@ -25,7 +25,7 @@
   <div class="stat">
     <div class="label">{{ label }}{% if tip %} <span class="tip" tabindex="0" role="img" aria-label="{{ tip }}" title="{{ tip }}">ⓘ</span>{% endif %}</div>
     {% if value %}<div class="big{% if st == 'fail' %} st-fail{% elif st == 'warn' %} st-warn{% endif %}"{% if a and st in ("fail", "warn") %} title="Above the {{ 'error' if st == 'fail' else 'warning' }} level ({{ (a.error if st == 'fail' else a.warn) | num(2, a.unit) }})"{% endif %}>
-      {%- if st in ("fail", "warn") %}<span class="arrow" aria-hidden="true">▲</span>{% endif %}{{ value | nm }}</div>{% endif %}
+      {{- value | nm }}{% if st in ("fail", "warn") %}<span class="flag" aria-hidden="true"></span>{% endif %}</div>{% endif %}
     {% if note %}<div class="note">{{ note }}</div>{% endif %}
   </div>
 {%- endmacro -%}
@@ -51,209 +51,292 @@
 <meta name="generator" content="{{ h.tool }}">
 <title>Performance report · {{ h.app }}{% if h.version %} {{ h.version }}{% endif %}</title>
 <style>
+{#- Design language shared with the ios-perf UI (decided 2026-12-16): teal accent, slate greys,
+    system fonts, text sizes 11/12/13/14/16/20/22 px (28 px for the report title only), spacing on
+    a 4 px grid, hairline borders instead of shadows, colour only where it carries a status. -#}
 :root {
   color-scheme: light;
-  --page: #f5f6f8; --surface: #ffffff; --ink: #16181d; --ink-2: #5f6672; --ink-3: #8b919c;
-  --grid: #eceef1; --axis: #cfd3d9; --ring: #e3e6ea; --soft: #f1f3f5; --pill: #eef0f3;
-  --bar: #12161d; --bar-ink: #f4f5f7; --bar-2: #a7adb7;
-  --series-1: #2a6fdb; --series-2: #e5822b; --series-3: #12a383; --series-4: #9aa0a9; --series-5: #d6406b;
-  --good: #14a44d; --good-bg: #e3f6ea; --good-ink: #0b6b31;
-  --warning: #e8a317; --warning-bg: #fdf3dc; --warning-ink: #8a5a00;
-  --critical: #d63a3a; --critical-bg: #fde7e7; --critical-ink: #b42323;
-  --none: #8b919c; --none-bg: #eef0f3;
-  --step: #6a4ce2; --cursor: #16181d; --accent: #1f6fd6;
+  --font: -apple-system, BlinkMacSystemFont, "Segoe UI", "Inter", Roboto, Ubuntu, Cantarell, "Helvetica Neue", Arial, sans-serif;
+  --mono: ui-monospace, "SF Mono", "JetBrains Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace;
+  --page: #f4f6fa; --surface: #ffffff; --ink: #0f172a; --ink-2: #475569; --ink-3: #94a3b8;
+  --grid: #f1f5f9; --axis: #cbd5e1; --ring: #e2e8f0; --soft: #f8fafc; --pill: #f1f5f9;
+  --series-1: #0d9488; --series-2: #6366f1; --series-3: #0ea5e9; --series-4: #94a3b8; --series-5: #a855f7;
+  --good: #16a34a; --good-bg: #f0fdf4; --good-ink: #15803d;
+  --warning: #d97706; --warning-bg: #fffbeb; --warning-ink: #b45309;
+  --critical: #dc2626; --critical-bg: #fef2f2; --critical-ink: #b91c1c;
+  --none: #94a3b8; --none-bg: #f1f5f9;
+  --step: #94a3b8; --cursor: #0f766e; --accent: #0d9488; --accent-ink: #0f766e; --accent-bg: #f0fdfa;
 }
 {#- Light by default (decided 2026-12-16); dark only when the viewer picks it with the theme button. -#}
 {%- set dark_vars -%}
     color-scheme: dark;
-    --page: #0d0f12; --surface: #171a1f; --ink: #eceef1; --ink-2: #a3a9b3; --ink-3: #7d838d;
-    --grid: #262a31; --axis: #3a3f47; --ring: #2a2e35; --soft: #1e2228; --pill: #242830;
-    --bar: #05070a; --bar-ink: #eceef1; --bar-2: #8d939d;
-    --series-1: #4b8ef0; --series-2: #ee9446; --series-3: #2cc29d; --series-4: #6f757e; --series-5: #ea5f86;
-    --good: #2cbf65; --good-bg: #13301f; --good-ink: #6fdc98;
-    --warning: #f0b43c; --warning-bg: #352a12; --warning-ink: #f3c86a;
-    --critical: #ef5a5a; --critical-bg: #3a1717; --critical-ink: #f58b8b;
-    --none: #7d838d; --none-bg: #242830;
-    --step: #9887ef; --cursor: #eceef1; --accent: #5a9bf2;
+    --page: #0b1120; --surface: #111827; --ink: #e2e8f0; --ink-2: #a3acb9; --ink-3: #64748b;
+    --grid: #1e293b; --axis: #334155; --ring: #1f2937; --soft: #0f172a; --pill: #1e293b;
+    --series-1: #2dd4bf; --series-2: #818cf8; --series-3: #38bdf8; --series-4: #64748b; --series-5: #c084fc;
+    --good: #22c55e; --good-bg: rgba(34, 197, 94, 0.12); --good-ink: #86efac;
+    --warning: #f59e0b; --warning-bg: rgba(245, 158, 11, 0.12); --warning-ink: #fcd34d;
+    --critical: #ef4444; --critical-bg: rgba(239, 68, 68, 0.12); --critical-ink: #fca5a5;
+    --none: #64748b; --none-bg: #1e293b;
+    --step: #475569; --cursor: #5eead4; --accent: #2dd4bf; --accent-ink: #5eead4; --accent-bg: rgba(45, 212, 191, 0.1);
 {%- endset %}
 :root[data-theme="dark"] {
 {{ dark_vars }}
 }
 * { box-sizing: border-box; }
-html { scroll-padding-top: 96px; }
-body { margin: 0; background: var(--page); color: var(--ink);
-  font: 14px/1.5 -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
-a { color: var(--accent); }
-h1 { font-size: 24px; line-height: 1.25; margin: 0 0 6px; font-weight: 700; }
-h2.sec { font-size: 16px; font-weight: 500; margin: 26px 0 10px; }
-h3 { font-size: 14px; margin: 18px 0 8px; font-weight: 650; }
+html { scroll-padding-top: 72px; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 14px/1.5 var(--font);
+  -webkit-font-smoothing: antialiased; }
+a { color: var(--accent-ink); text-decoration: none; }
+a:hover { text-decoration: underline; }
+code { font-family: var(--mono); font-size: 12px; background: var(--pill); padding: 1px 4px; border-radius: 4px; }
+h1 { font-size: 28px; line-height: 1.2; margin: 0; font-weight: 650; letter-spacing: -0.02em; }
+h2.sec { font-size: 16px; font-weight: 600; margin: 40px 0 12px; letter-spacing: -0.01em; }
+h3 { font-size: 13px; margin: 24px 0 8px; font-weight: 600; color: var(--ink-2); }
 p { margin: 0 0 8px; }
 .muted { color: var(--ink-2); }
-.nm { color: var(--ink-3); font-style: italic; font-weight: 400; }
+.small { font-size: 12px; }
+.nm { color: var(--ink-3); font-weight: 400; }
+[hidden] { display: none !important; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
 
-/* Top bars */
-.topbar { position: sticky; top: 0; z-index: 20; background: var(--bar); color: var(--bar-ink);
-  display: flex; align-items: center; gap: 12px; height: 52px; padding: 0 20px; }
-.brand { font-size: 17px; font-weight: 700; letter-spacing: -0.01em; white-space: nowrap; }
-.brand span { font-weight: 400; }
-.badge { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: rgba(255,255,255,0.12); color: var(--bar-2);
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; }
-.topbar .brand, .theme-toggle { flex: none; white-space: nowrap; }
-.topbar .spacer { flex: 1; }
-.theme-toggle { display: inline-flex; align-items: center; gap: 6px; font: inherit; font-size: 12px;
-  color: var(--bar-2); background: transparent; cursor: pointer;
-  border: 1px solid rgba(255,255,255,0.18); border-radius: 999px; padding: 4px 10px; }
-.theme-toggle:hover { color: var(--bar-ink); border-color: rgba(255,255,255,0.4); }
-.theme-toggle:focus-visible, .player button:focus-visible, .tip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.subbar { position: sticky; top: 52px; z-index: 19; background: var(--surface); border-bottom: 1px solid var(--ring);
-  padding: 9px 20px; font-size: 13px; font-weight: 650; display: flex; gap: 16px; align-items: center; }
-.subbar nav { display: flex; flex-wrap: wrap; gap: 2px 14px; font-weight: 400; margin-left: auto; }
-.subbar nav a { color: var(--ink-2); text-decoration: none; font-size: 12px; }
-.subbar nav a:hover { color: var(--ink); text-decoration: underline; }
+/* Top bar: one quiet bar with the brand and the section links */
+.topbar { position: sticky; top: 0; z-index: 20; height: 56px; display: flex; align-items: center; gap: 24px;
+  padding: 0 24px; background: color-mix(in srgb, var(--surface) 92%, transparent);
+  backdrop-filter: saturate(1.4) blur(8px); -webkit-backdrop-filter: saturate(1.4) blur(8px);
+  border-bottom: 1px solid var(--ring); }
+.brand { display: flex; align-items: center; gap: 8px; color: var(--ink); white-space: nowrap; flex: none; }
+.brand:hover { text-decoration: none; }
+.brand svg { width: 24px; height: 24px; display: block; }
+.brand b { font-weight: 650; letter-spacing: -0.01em; }
+.brand .sep { width: 1px; height: 16px; background: var(--ring); margin: 0 4px; }
+.brand span { color: var(--ink-2); font-size: 13px; }
+.topbar nav { display: flex; gap: 4px; margin-left: auto; overflow-x: auto; scrollbar-width: none; }
+.topbar nav a { color: var(--ink-2); font-size: 13px; padding: 4px 8px; border-radius: 6px; white-space: nowrap; }
+.topbar nav a:hover { color: var(--ink); background: var(--pill); text-decoration: none; }
+.theme-toggle { flex: none; width: 32px; height: 32px; display: inline-grid; place-items: center; font: inherit;
+  font-size: 14px; color: var(--ink-2); background: transparent; border: 1px solid var(--ring); border-radius: 8px; cursor: pointer; }
+.theme-toggle:hover { color: var(--ink); background: var(--pill); }
 
 /* Page layout: video on the left, report on the right, player along the bottom */
-.layout { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 24px; padding: 16px 20px 96px;
-  max-width: 1500px; margin: 0 auto; }
-.side { position: sticky; top: 112px; align-self: start; height: calc(100vh - 190px); min-height: 360px;
-  display: flex; flex-direction: column; gap: 10px; }
-.screen { flex: 1; min-height: 0; background: var(--soft); border: 1px solid var(--ring); border-radius: 12px;
-  overflow: hidden; display: grid; place-items: center; }
-.screen video { width: 100%; height: 100%; object-fit: contain; background: #000; display: block; }
-.screen .empty { color: var(--ink-3); font-style: italic; text-align: center; padding: 16px; }
-.side .hint { font-size: 12px; color: var(--ink-2); }
-.video-pick { background: var(--surface); border: 1px solid var(--ring); border-radius: 10px; padding: 12px; font-size: 12px;
+.layout { display: grid; grid-template-columns: 272px minmax(0, 1fr); gap: 32px; padding: 32px 24px 112px;
+  max-width: 1440px; margin: 0 auto; }
+.side { position: sticky; top: 80px; align-self: start; height: calc(100vh - 176px); min-height: 360px;
+  display: flex; flex-direction: column; gap: 12px; }
+.screen { flex: 1; min-height: 0; width: 100%; align-self: center; position: relative; background: #0b0f17;
+  border-radius: 28px; overflow: hidden; display: grid; place-items: center;
+  box-shadow: 0 0 0 1px #2b3243, 0 12px 32px rgba(15, 23, 42, 0.18); }
+/* The whole recording always shows: the video is fitted inside the frame (never cropped), and the
+   frame is narrowed to the video's own shape once it is known, so there are no black bars. */
+.screen video { position: absolute; inset: 8px; width: calc(100% - 16px); height: calc(100% - 16px);
+  object-fit: contain; background: transparent; display: block; border-radius: 20px; }
+.screen .empty { color: #94a3b8; text-align: center; padding: 16px; font-size: 13px; }
+.side .hint { font-size: 12px; color: var(--ink-3); text-align: center; }
+.video-pick { background: var(--surface); border: 1px solid var(--ring); border-radius: 12px; padding: 12px; font-size: 12px;
   color: var(--ink-2); display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
 .video-pick strong { color: var(--ink); }
-[hidden] { display: none !important; }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
-.btn.primary:hover { background: var(--accent); filter: brightness(1.08); }
+.btn.primary:hover { background: var(--accent-ink); }
 main { min-width: 0; }
 
+/* Cover: what was tested, the verdict and the audit counts */
+.cover { padding-bottom: 8px; }
+.eyebrow { font-size: 12px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent-ink); margin-bottom: 8px; }
+.cover .id { font-size: 13px; color: var(--ink-3); margin-top: 4px; font-family: var(--mono); }
+.facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(176px, 1fr)); gap: 16px 24px; margin: 24px 0 0;
+  padding: 16px 0 0; border-top: 1px solid var(--ring); }
+.facts div { min-width: 0; }
+.facts dt { font-size: 12px; color: var(--ink-3); }
+.facts dd { margin: 2px 0 0; font-size: 14px; font-weight: 500; overflow-wrap: anywhere; }
+.verdict { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 16px 24px; align-items: center; margin-top: 24px; }
+.verdict-badge { display: inline-flex; align-items: center; gap: 8px; padding: 8px 16px; border-radius: 999px;
+  font-weight: 600; font-size: 14px; white-space: nowrap; }
+.verdict-badge i { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.verdict-badge.critical { background: var(--critical-bg); color: var(--critical-ink); }
+.verdict-badge.warning { background: var(--warning-bg); color: var(--warning-ink); }
+.verdict-badge.good { background: var(--good-bg); color: var(--good-ink); }
+.tally { display: flex; flex-wrap: wrap; gap: 8px 24px; font-size: 13px; color: var(--ink-2); }
+.tally b { font-size: 16px; color: var(--ink); font-weight: 600; margin-right: 4px; font-variant-numeric: tabular-nums; }
+.tally span { display: inline-flex; align-items: baseline; }
+.tally i { width: 8px; height: 8px; border-radius: 50%; margin-right: 8px; align-self: center; }
+
 /* Cards and headline numbers */
-.card { background: var(--surface); border: 1px solid var(--ring); border-radius: 10px; padding: 18px 20px; margin: 0 0 14px; }
-.card-title { display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 650; margin: 0 0 10px; }
-.count { font-size: 11px; font-weight: 700; min-width: 22px; height: 20px; padding: 0 7px; border-radius: 999px;
-  display: inline-grid; place-items: center; }
+.card { background: var(--surface); border: 1px solid var(--ring); border-radius: 12px; padding: 24px; margin: 0 0 16px; }
+.card-title { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; margin: 0 0 12px; }
+.count { font-size: 11px; font-weight: 600; min-width: 20px; height: 20px; padding: 0 8px; border-radius: 999px;
+  display: inline-grid; place-items: center; font-variant-numeric: tabular-nums; }
 .count.critical { background: var(--critical-bg); color: var(--critical-ink); }
 .count.good { background: var(--good-bg); color: var(--good-ink); }
 .count.warning { background: var(--warning-bg); color: var(--warning-ink); }
 .count.none { background: var(--none-bg); color: var(--ink-2); }
-.pills { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
-.pill { background: var(--pill); border-radius: 999px; padding: 5px 13px; font-size: 13px; }
-.issue-list { list-style: none; margin: 0; padding: 0; }
-.issue-list li { display: flex; gap: 10px; align-items: baseline; padding: 8px 0; border-top: 1px solid var(--grid); }
-.issue-list li:first-child { border-top: 0; padding-top: 2px; }
-.issue-list .mark { color: var(--critical); font-size: 11px; }
-.none-found { text-align: center; font-weight: 650; font-size: 17px; padding: 12px 0 6px; }
+.pills { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.pill { background: var(--pill); color: var(--ink-2); border-radius: 999px; padding: 4px 12px; font-size: 13px; }
+.issue-list { list-style: none; margin: 0; padding: 0; counter-reset: issue; }
+.issue-list li { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 12px; align-items: baseline;
+  padding: 12px 0; border-top: 1px solid var(--grid); counter-increment: issue; }
+.issue-list li:first-child { border-top: 0; padding-top: 0; }
+.issue-list li::before { content: counter(issue); font-size: 12px; font-weight: 600; color: var(--ink-2);
+  background: var(--pill); width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; }
+.none-found { display: flex; align-items: center; gap: 8px; font-weight: 600; color: var(--good-ink); }
+.overview { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.overview .card { margin: 0; }
 .row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 16px; }
 .row > div { display: flex; flex-direction: column; }
 .row > div > .card { flex: 1; }
 .row.top > div > .card { flex: none; }
-.row > div > h2.sec:first-child { margin-top: 26px; }
-.stats { display: flex; flex-wrap: wrap; gap: 14px 48px; margin-bottom: 12px; }
+.row > div > h2.sec:first-child { margin-top: 40px; }
+.stats { display: flex; flex-wrap: wrap; gap: 16px 40px; margin-bottom: 16px; }
 .stat .label { font-size: 12px; color: var(--ink-2); }
-.stat .big { font-size: 26px; font-weight: 700; line-height: 1.25; font-variant-numeric: tabular-nums; }
-.stat .big .nm { font-size: 18px; }
+.stat .big { font-size: 22px; font-weight: 600; line-height: 1.3; font-variant-numeric: tabular-nums; letter-spacing: -0.01em;
+  display: flex; align-items: center; gap: 8px; }
+.stat .big .nm { font-size: 16px; }
 .stat .big.st-fail { color: var(--critical-ink); }
 .stat .big.st-warn { color: var(--warning-ink); }
-.stat .big .arrow { font-size: 18px; margin-right: 2px; vertical-align: 2px; }
-.stat .note { font-size: 12px; color: var(--ink-2); max-width: 260px; }
+.stat .big .flag { width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex: none; }
+.stat .note { font-size: 12px; color: var(--ink-3); max-width: 260px; }
 .tip { color: var(--ink-3); cursor: help; font-size: 12px; }
-.split { display: grid; grid-template-columns: 230px minmax(0, 1fr); gap: 20px; align-items: start; }
-.split .stats { flex-direction: column; gap: 14px; }
-.chart-sub { font-size: 11px; color: var(--ink-3); margin-bottom: 2px; }
-.canvas-wrap { position: relative; height: 170px; }
-.canvas-wrap.tall { height: 210px; }
-.chart .empty { height: 170px; display: grid; place-items: center; color: var(--ink-3); font-style: italic;
-  background: var(--soft); border-radius: 8px; }
-.chart .empty.tall { height: 210px; }
-.legend { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 16px; font-size: 12px; font-weight: 600; color: var(--ink-2); margin-top: 6px; }
-.legend i { display: inline-block; width: 16px; height: 3px; vertical-align: middle; margin-right: 6px; border-radius: 2px; }
-.text-list { margin: 0; padding-left: 18px; }
+.split { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 24px; align-items: start; }
+.split .stats { flex-direction: column; gap: 16px; }
+.chart-sub { font-size: 11px; color: var(--ink-3); margin-bottom: 4px; }
+.canvas-wrap { position: relative; height: 180px; }
+.canvas-wrap.tall { height: 220px; }
+.chart { cursor: crosshair; }
+.chart .empty { height: 180px; display: grid; place-items: center; color: var(--ink-3); background: var(--soft);
+  border: 1px dashed var(--ring); border-radius: 8px; font-size: 13px; cursor: default; }
+.chart .empty.tall { height: 220px; }
+.legend { display: flex; flex-wrap: wrap; justify-content: flex-start; gap: 4px 16px; font-size: 12px; color: var(--ink-2); margin-top: 8px; }
+.legend i { display: inline-block; width: 8px; height: 8px; vertical-align: 0; margin-right: 8px; border-radius: 50%; }
+.text-list { margin: 0; padding-left: 20px; }
 .text-list li { margin-bottom: 4px; }
+.text-list li::marker { color: var(--ink-3); }
 
 /* Tables */
 table { width: 100%; border-collapse: collapse; font-size: 13px; }
-th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--grid); vertical-align: top; }
-thead th { font-weight: 600; color: var(--ink-2); font-size: 12px; background: var(--soft); border-bottom: 1px solid var(--ring); }
+th, td { text-align: left; padding: 12px; border-bottom: 1px solid var(--grid); vertical-align: middle; }
+thead th { font-weight: 600; color: var(--ink-3); font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em;
+  background: var(--surface); border-bottom: 1px solid var(--ring); padding-top: 8px; padding-bottom: 8px; }
+tbody tr:hover td { background: var(--soft); }
 .boxed { border: 1px solid var(--ring); border-radius: 8px; overflow: hidden; }
+/* Inside a card the card is the frame: the table runs edge to edge with its text on the card's line. */
+.card .boxed { border: 0; border-radius: 0; margin: 0 -24px; }
+.card .boxed th:first-child, .card .boxed td:first-child { padding-left: 24px; }
+.card .boxed th:last-child, .card .boxed td:last-child { padding-right: 24px; }
+.card .boxed thead th { border-top: 1px solid var(--ring); }
+.card > .boxed:first-child thead th { border-top: 0; }
+.card > .boxed:first-child { margin-top: -12px; }
 .boxed table tr:last-child td { border-bottom: 0; }
+.boxed th:first-child, .boxed td:first-child { padding-left: 16px; }
+.boxed th:last-child, .boxed td:last-child { padding-right: 16px; }
 td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 td.url { word-break: break-all; }
-.chip { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; font-size: 12px; font-weight: 600; }
-.chip .ic { width: 16px; height: 16px; border-radius: 50%; display: inline-grid; place-items: center; font-size: 10px; color: #fff; }
-.chip.good .ic { background: var(--good); }
-.chip.warning .ic { background: var(--warning); color: #111; }
-.chip.critical .ic { background: var(--critical); }
-.chip.none .ic { background: var(--none); }
-.tag { display: inline-block; font-size: 11px; font-weight: 600; padding: 1px 8px; border-radius: 999px; background: var(--pill); color: var(--ink-2); }
-.tag.cold { background: #e4edfb; color: #1f56a8; }
-.tag.warm { background: #fdeedf; color: #9a4d0b; }
-:root[data-theme="dark"] .tag.cold { background: #1b2a42; color: #8db6f3; }
-:root[data-theme="dark"] .tag.warm { background: #3a2716; color: #f0b27a; }
+td.metric { font-weight: 500; }
+.nowrap { white-space: nowrap; }
+table.dense th, table.dense td { padding-left: 8px; padding-right: 8px; }
+table.dense { font-size: 12px; }
+table.dense thead th { letter-spacing: 0.02em; white-space: normal; vertical-align: bottom; line-height: 1.3; }
+.chip { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; font-size: 12px; font-weight: 600;
+  padding: 2px 8px 2px 8px; border-radius: 999px; }
+.chip i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.chip.good { background: var(--good-bg); color: var(--good-ink); }
+.chip.warning { background: var(--warning-bg); color: var(--warning-ink); }
+.chip.critical { background: var(--critical-bg); color: var(--critical-ink); }
+.chip.none { background: var(--none-bg); color: var(--ink-2); }
+.meter { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.meter .bar { width: 64px; height: 4px; border-radius: 2px; background: var(--grid); overflow: hidden; }
+.meter .bar b { display: block; height: 100%; border-radius: 2px; background: var(--good); }
+.meter .bar b.warn { background: var(--warning); }
+.meter .bar b.fail { background: var(--critical); }
+.tag { display: inline-block; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: var(--pill); color: var(--ink-2); }
+.tag.cold { background: var(--accent-bg); color: var(--accent-ink); }
+.tag.warm { background: color-mix(in srgb, var(--series-2) 12%, transparent); color: var(--series-2); }
 .scroll { max-height: 440px; overflow: auto; }
-details { margin-top: 12px; }
-summary { cursor: pointer; color: var(--ink-2); font-size: 13px; }
-dl.defs { display: grid; grid-template-columns: 170px 1fr; gap: 6px 16px; margin: 0; }
+.scroll thead th { position: sticky; top: 0; z-index: 1; }
+details { margin-top: 16px; }
+summary { cursor: pointer; color: var(--ink-2); font-size: 13px; font-weight: 500; }
+summary:hover { color: var(--ink); }
+dl.defs { display: grid; grid-template-columns: 180px 1fr; gap: 12px 24px; margin: 0; font-size: 13px; }
 dl.defs dt { font-weight: 600; }
 dl.defs dd { margin: 0; color: var(--ink-2); }
+dl.kv { display: grid; grid-template-columns: 160px 1fr; margin: 0; font-size: 13px; }
+dl.kv dt, dl.kv dd { padding: 8px 0; border-bottom: 1px solid var(--grid); margin: 0; }
+dl.kv dt { color: var(--ink-2); }
+dl.kv > :nth-last-child(-n+2) { border-bottom: 0; }
 
 /* Network log */
-.toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 4px 0 12px; }
+.toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 16px 0 12px; }
 .toolbar input[type="search"], .toolbar select, .pager select { font: inherit; font-size: 13px; color: var(--ink);
-  background: var(--surface); border: 1px solid var(--axis); border-radius: 6px; padding: 6px 10px; }
-.toolbar input[type="search"] { width: 220px; }
-.toolbar label { font-size: 13px; display: inline-flex; gap: 6px; align-items: center; color: var(--ink-2); }
+  background: var(--surface); border: 1px solid var(--ring); border-radius: 8px; padding: 0 12px; height: 32px; }
+.toolbar input[type="search"]:focus, .toolbar select:focus { outline: none; border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-bg); }
+.toolbar input[type="search"] { width: 240px; }
+.toolbar label { font-size: 13px; display: inline-flex; gap: 8px; align-items: center; color: var(--ink-2); }
+.toolbar input[type="checkbox"] { accent-color: var(--accent); }
 .toolbar .spacer { flex: 1; }
-.btn { display: inline-flex; align-items: center; font: inherit; font-size: 13px; color: var(--ink); background: var(--surface);
-  border: 1px solid var(--axis); border-radius: 6px; padding: 6px 12px; text-decoration: none; cursor: pointer; }
-.btn:hover { background: var(--soft); }
+.btn { display: inline-flex; align-items: center; gap: 8px; font: inherit; font-size: 13px; font-weight: 500; color: var(--ink);
+  background: var(--surface); border: 1px solid var(--ring); border-radius: 8px; padding: 0 12px; height: 32px;
+  text-decoration: none; cursor: pointer; }
+.btn:hover { background: var(--pill); text-decoration: none; }
 .netlog { max-height: 560px; overflow: auto; }
 .netlog thead th { position: sticky; top: 0; z-index: 1; cursor: pointer; user-select: none; white-space: nowrap; }
-.netlog thead th[aria-sort="ascending"]::after { content: " ▲"; font-size: 9px; }
-.netlog thead th[aria-sort="descending"]::after { content: " ▼"; font-size: 9px; }
+.netlog thead th:hover { color: var(--ink); }
+.netlog thead th[aria-sort="ascending"]::after { content: " ↑"; }
+.netlog thead th[aria-sort="descending"]::after { content: " ↓"; }
 .netlog td .name { font-weight: 500; word-break: break-all; }
-.netlog td .where { font-size: 12px; color: var(--ink-2); margin-top: 3px; display: flex; gap: 6px; align-items: center; word-break: break-all; }
-.method { font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 4px; background: var(--pill); color: var(--ink-2); }
+.netlog td .where { font-size: 12px; color: var(--ink-3); margin-top: 4px; display: flex; gap: 8px; align-items: center; word-break: break-all; }
+.method { font-size: 11px; font-weight: 600; padding: 0 4px; border-radius: 4px; background: var(--pill); color: var(--ink-2); font-family: var(--mono); }
 .st-bad { color: var(--critical-ink); font-weight: 600; }
-.dur { min-width: 110px; }
-.dur .track { height: 5px; border-radius: 3px; background: var(--grid); margin-top: 5px; overflow: hidden; }
-.dur .fill { height: 100%; border-radius: 3px; background: var(--series-1); }
+.dur { min-width: 112px; }
+.dur .track { height: 4px; border-radius: 2px; background: var(--grid); margin-top: 4px; overflow: hidden; }
+.dur .fill { height: 100%; border-radius: 2px; background: var(--series-1); }
 .dur .fill.slow { background: var(--warning); }
 .dur .fill.bad { background: var(--critical); }
-.seek { font: inherit; font-size: 12px; color: var(--accent); background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; }
-.pager { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; margin-top: 12px; font-size: 13px; }
+.seek { font: inherit; font-size: 12px; color: var(--accent-ink); background: none; border: 0; padding: 0; cursor: pointer;
+  font-variant-numeric: tabular-nums; }
+.seek:hover { text-decoration: underline; }
+.pager { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; margin-top: 12px; font-size: 13px; color: var(--ink-2); }
 .pages { display: flex; gap: 4px; }
 .pages button { font: inherit; font-size: 13px; min-width: 32px; height: 32px; border: 1px solid var(--ring); background: var(--surface);
-  color: var(--ink); border-radius: 6px; cursor: pointer; }
+  color: var(--ink); border-radius: 8px; cursor: pointer; }
+.pages button:hover:not(:disabled) { background: var(--pill); }
 .pages button[aria-current="page"] { background: var(--accent); border-color: var(--accent); color: #fff; }
 .pages button:disabled { color: var(--ink-3); cursor: default; }
 
 /* Player bar */
-.player { position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; height: 60px; background: var(--surface);
-  border-top: 1px solid var(--ring); display: flex; align-items: center; gap: 14px; padding: 0 20px; }
-.player .play { width: 38px; height: 38px; border-radius: 50%; border: 0; background: var(--ink); color: var(--surface);
-  cursor: pointer; display: grid; place-items: center; font-size: 14px; flex: none; }
-.player .time { font-size: 12px; font-variant-numeric: tabular-nums; color: var(--ink-2); min-width: 44px; }
-.track-wrap { position: relative; flex: 1; height: 30px; display: flex; align-items: center; }
+.player { position: fixed; left: 50%; transform: translateX(-50%); bottom: 16px; z-index: 30; width: min(960px, calc(100% - 32px));
+  height: 56px; background: color-mix(in srgb, var(--surface) 94%, transparent); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+  border: 1px solid var(--ring); border-radius: 16px; box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12);
+  display: flex; align-items: center; gap: 12px; padding: 0 16px 0 8px; }
+.player .play { width: 40px; height: 40px; border-radius: 12px; border: 0; background: var(--accent); color: #fff;
+  cursor: pointer; display: grid; place-items: center; font-size: 13px; flex: none; }
+.player .play:hover { background: var(--accent-ink); }
+.player .time { font-size: 12px; font-variant-numeric: tabular-nums; color: var(--ink-2); min-width: 40px; font-family: var(--mono); }
+.track-wrap { position: relative; flex: 1; height: 32px; display: flex; align-items: center; }
 .track-wrap input[type="range"] { width: 100%; margin: 0; accent-color: var(--accent); cursor: pointer; }
-.tick { position: absolute; top: 0; width: 2px; height: 8px; background: var(--step); border: 0; padding: 0; cursor: pointer; transform: translateX(-1px); }
-.tick::after { content: ""; position: absolute; inset: -6px -5px; }
+.tick { position: absolute; top: 2px; width: 2px; height: 8px; background: var(--ink-3); border: 0; padding: 0; cursor: pointer;
+  transform: translateX(-1px); border-radius: 1px; }
+.tick:hover { background: var(--accent); }
+.tick::after { content: ""; position: absolute; inset: -6px -6px; }
+.foot { margin-top: 40px; padding-top: 16px; border-top: 1px solid var(--ring); font-size: 12px; color: var(--ink-3);
+  display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
 
 @media (max-width: 1000px) {
   .layout { grid-template-columns: 1fr; }
-  .side { position: static; height: 420px; max-width: 280px; }
-  .row, .split { grid-template-columns: 1fr; }
-  dl.defs { grid-template-columns: 1fr; }
-  .subbar nav { display: none; }
+  .side { position: static; height: 420px; max-width: 240px; margin: 0 auto; }
+  .row, .split, .overview { grid-template-columns: 1fr; }
+  dl.defs, dl.kv { grid-template-columns: 1fr; }
+  .topbar nav { display: none; }
+  .verdict { grid-template-columns: 1fr; }
 }
 @media print {
-  .player, .side, .theme-toggle, .toolbar, .pager, .subbar nav { display: none !important; }
-  .topbar, .subbar { position: static; }
-  .layout { display: block; padding-bottom: 0; }
+  @page { margin: 16mm; }
+  body { background: #fff; }
+  .player, .side, .theme-toggle, .toolbar, .pager, .topbar nav { display: none !important; }
+  .topbar { position: static; backdrop-filter: none; }
+  .layout { display: block; padding: 16px 0 0; }
   .card { break-inside: avoid; }
-  .netlog { max-height: none; }
+  h2.sec { break-after: avoid; }
+  .netlog, .scroll { max-height: none; }
 }
+@media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; } }
 </style>
 <script>
 try { var t = localStorage.getItem("ios-perf-theme"); if (t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t); } catch (e) {}
@@ -261,20 +344,18 @@ try { var t = localStorage.getItem("ios-perf-theme"); if (t === "light" || t ===
 </head>
 <body>
 
-<div class="topbar">
-  <div class="brand">ios-perf <span>App Performance Report</span></div>
-  <span class="badge" title="{% if h.source %}{{ h.source }}{% else %}{{ h.mode | capitalize }} run{% endif %}">{% if h.source %}{{ h.source }}{% else %}{{ h.mode | capitalize }} run{% endif %}</span>
-  <span class="spacer"></span>
-  <button type="button" class="theme-toggle" id="theme-toggle" hidden></button>
-</div>
-<div class="subbar">
-  <span>{{ r.name }}{% if r.startTime %} · {{ h.date or r.startTime }}{% endif %}</span>
+<header class="topbar">
+  <a class="brand" href="#header" aria-label="ios-perf, back to the top">
+    <svg viewBox="0 0 32 32" aria-hidden="true"><rect x="1" y="1" width="30" height="30" rx="8" fill="#0d9488"/><rect x="9" y="5" width="14" height="22" rx="3.5" fill="none" stroke="#fff" stroke-width="2.2"/><path d="M11.5 19.5 L14.5 15.5 L17 17.5 L20.5 12" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <b>ios-perf</b><i class="sep" aria-hidden="true"></i><span>Performance report</span>
+  </a>
   <nav aria-label="Sections">
-    <a href="#conclusion">Audits</a><a href="#steps">Steps</a><a href="#launch">Launch</a><a href="#charts">Charts</a>
+    <a href="#conclusion">Summary</a><a href="#limits">Limits</a><a href="#steps">Steps</a><a href="#launch">Launch</a><a href="#charts">Metrics</a>
     <a href="#network">Network</a><a href="#diagnostics">Diagnostics</a><a href="#conditions">Conditions</a>
     {%- if ctx.comparison %}<a href="#comparison">Comparison</a>{% endif %}
   </nav>
-</div>
+  <button type="button" class="theme-toggle" id="theme-toggle" hidden></button>
+</header>
 
 <div class="layout">
 <aside class="side" aria-label="Screen recording">
@@ -299,36 +380,59 @@ try { var t = localStorage.getItem("ios-perf-theme"); if (t === "light" || t ===
 
 <main>
 
-<!-- 1. Header -->
-<section id="header">
-  <h1>{{ h.app }}{% if h.version %} v{{ h.version }}{% if h.build %} ({{ h.build }}){% endif %}{% endif %} • {{ h.device or "Unknown device" }}</h1>
-  <p class="muted">{{ h.bundle_id or "Unknown app" }} • iOS {{ h.os_version or "unknown" }} • {{ h.date or "Unknown date" }} • Duration {{ h.duration }} • {{ h.mode | capitalize }} • {{ h.tool }}</p>
+<!-- 1. Header: what was tested, and the verdict -->
+{%- if counts["fail"] %}{% set v_cls, v_text = "critical", "Needs attention" %}
+{%- elif counts["warn"] %}{% set v_cls, v_text = "warning", "Review the warnings" %}
+{%- elif counts["pass"] %}{% set v_cls, v_text = "good", "All measured checks passed" %}
+{%- else %}{% set v_cls, v_text = "warning", "Nothing could be judged" %}{% endif %}
+<section id="header" class="cover">
+  <div class="eyebrow">App performance report{% if h.source %} · {{ h.source }}{% endif %}</div>
+  <h1>{{ h.app }}{% if h.version %} <span class="muted" style="font-weight:500">{{ h.version }}{% if h.build %} ({{ h.build }}){% endif %}</span>{% endif %}</h1>
+  {% if h.bundle_id %}<div class="id">{{ h.bundle_id }}</div>{% endif %}
+  <div class="verdict">
+    <span class="verdict-badge {{ v_cls }}"><i aria-hidden="true"></i>{{ v_text }}</span>
+    <div class="tally" aria-label="Checks against limits">
+      <span><i style="background:var(--critical)"></i><b>{{ counts["fail"] }}</b>failed</span>
+      <span><i style="background:var(--warning)"></i><b>{{ counts["warn"] }}</b>{{ "warning" if counts["warn"] == 1 else "warnings" }}</span>
+      <span><i style="background:var(--good)"></i><b>{{ counts["pass"] }}</b>passed</span>
+      <span><i style="background:var(--none)"></i><b>{{ counts["not_measured"] }}</b>not measured</span>
+    </div>
+  </div>
+  <dl class="facts">
+    <div><dt>Device</dt><dd>{{ h.device or "Unknown device" }}</dd></div>
+    <div><dt>iOS</dt><dd>{{ h.os_version or "Unknown" }}</dd></div>
+    <div><dt>Tested</dt><dd>{{ h.date or "Unknown date" }}</dd></div>
+    <div><dt>Duration</dt><dd>{{ h.duration }}</dd></div>
+    <div><dt>Test name</dt><dd>{{ r.name }}</dd></div>
+    <div><dt>Mode</dt><dd>{{ h.mode | capitalize }}</dd></div>
+  </dl>
 </section>
 
 <!-- 2. Conclusion: issues and audits -->
 <section id="conclusion">
-  <div class="card" style="margin-top:16px">
-    <div class="card-title">Issues Detected <span class="count critical">{{ ctx.top_issues | length }}</span></div>
+  <h2 class="sec">Summary</h2>
+  <div class="card">
+    <div class="card-title">Issues Detected <span class="count {{ 'critical' if ctx.top_issues else 'good' }}">{{ ctx.top_issues | length }}</span></div>
     {% if ctx.top_issues %}
-    <ul class="issue-list">{% for line in ctx.top_issues %}<li><span class="mark" aria-hidden="true">▲</span><span>{{ line }}</span></li>{% endfor %}</ul>
+    <ol class="issue-list">{% for line in ctx.top_issues %}<li><span>{{ line }}</span></li>{% endfor %}</ol>
     {% else %}
-    <div class="none-found">No Issues Detected!</div>
+    <div class="none-found"><span class="chip good"><i aria-hidden="true"></i>Pass</span> No issues detected.</div>
     {% endif %}
   </div>
-  <div class="card">
-    <div class="card-title">Passed Audits <span class="count good">{{ counts["pass"] }}</span></div>
-    <p class="muted">These measurements are within the recommended iOS limits.</p>
-    <div class="pills">{% for a in ctx.audits if a.status == "pass" %}<span class="pill">{{ a.name }}</span>{% else %}<span class="muted">None.</span>{% endfor %}</div>
+  <div class="overview">
+    <div class="card">
+      <div class="card-title">Passed Audits <span class="count good">{{ counts["pass"] }}</span></div>
+      <p class="muted small">Within the recommended iOS limits.</p>
+      <div class="pills">{% for a in ctx.audits if a.status == "pass" %}<span class="pill">{{ a.name }}</span>{% else %}<span class="muted">None.</span>{% endfor %}</div>
+    </div>
+    <div class="card">
+      <div class="card-title">Not Measured <span class="count none">{{ counts["not_measured"] }}</span></div>
+      <p class="muted small">No data in this run, so neither passed nor failed.</p>
+      <div class="pills">{% for a in ctx.audits if a.status == "not_measured" %}<span class="pill">{{ a.name }}</span>{% else %}<span class="muted">None: every check had data.</span>{% endfor %}</div>
+    </div>
   </div>
-  {% if counts["not_measured"] %}
-  <div class="card">
-    <div class="card-title">Not Measured <span class="count none">{{ counts["not_measured"] }}</span></div>
-    <p class="muted">No data for these in this run, so they are neither passed nor failed.</p>
-    <div class="pills">{% for a in ctx.audits if a.status == "not_measured" %}<span class="pill">{{ a.name }}</span>{% endfor %}</div>
-  </div>
-  {% endif %}
-  <div class="card">
-    <div class="card-title">Summary</div>
+  <div class="card" style="margin-top:16px">
+    <div class="card-title">Findings</div>
     <ul class="text-list">{% for line in ctx.conclusion %}<li>{{ line }}</li>{% endfor %}</ul>
     <details>
       <summary>How the test behaved</summary>
@@ -342,23 +446,22 @@ try { var t = localStorage.getItem("ios-perf-theme"); if (t === "light" || t ===
   <h2 class="sec">Results Against Limits</h2>
   <div class="card">
     <div class="boxed"><table>
-      <thead><tr><th>Metric</th><th>Measured on</th><th class="n">Value</th><th class="n">Warning</th><th class="n">Error</th><th class="n">Of warning level</th><th>Status</th></tr></thead>
+      <thead><tr><th>Metric</th><th class="n">Value</th><th class="n">Warning</th><th class="n">Error</th><th class="n">Of warning level</th><th>Status</th></tr></thead>
       <tbody>
       {% for a in ctx.audits %}
         <tr>
-          <td>{{ a.name }}</td>
-          <td class="muted">{{ a.basis }}</td>
+          <td class="metric">{{ a.name }}<div class="muted small" style="font-weight:400">{{ (a.basis[:1] | upper) ~ a.basis[1:] if a.basis else "" }}</div></td>
           <td class="n">{% if a.value is none %}<span class="nm">Not measured</span>{% else %}{{ a.value | num(2, a.unit) }}{% endif %}</td>
           <td class="n">&gt; {{ a.warn | num(2, a.unit) }}</td>
           <td class="n">&gt; {{ a.error | num(2, a.unit) }}</td>
-          <td class="n">{% if a.pct_of_limit is none %}–{% else %}{{ a.pct_of_limit | num(0) }} %{% endif %}</td>
+          <td class="n">{% if a.pct_of_limit is none %}<span class="nm">–</span>{% else %}<div class="meter"><span>{{ a.pct_of_limit | num(0) }} %</span><span class="bar" aria-hidden="true"><b class="{{ a.status }}" style="width:{{ [a.pct_of_limit, 100] | min }}%"></b></span></div>{% endif %}</td>
           <td>{{ status(a.status) }}</td>
         </tr>
       {% endfor %}
       </tbody>
     </table></div>
-    <p class="muted" style="margin-top:10px">Avg memory is judged on physFootprint ({{ rep.memory.footprintMb.avg | num(2, "MB") }}).
-    {% if rep.memory.memoryUsageMb.avg is not none %}BrowserStack's “Memory Used” figure (anonymous memory) for the same run is {{ rep.memory.memoryUsageMb.avg | num(2, "MB") }} average, {{ rep.memory.memoryUsageMb.max | num(2, "MB") }} peak.{% endif %}</p>
+    <p class="muted small" style="margin:12px 0 0">Avg memory is judged on physFootprint ({{ rep.memory.footprintMb.avg | num(2, "MB") }}).
+    {% if rep.memory.memoryUsageMb.avg is not none %}The “Memory Used” figure (anonymous memory) for the same run is {{ rep.memory.memoryUsageMb.avg | num(2, "MB") }} average, {{ rep.memory.memoryUsageMb.max | num(2, "MB") }} peak.{% endif %}</p>
   </div>
 </section>
 
@@ -367,12 +470,12 @@ try { var t = localStorage.getItem("ios-perf-theme"); if (t === "light" || t ===
   <h2 class="sec">Steps</h2>
   <div class="card">
   {% if ctx.steps %}
-    <div class="boxed scroll"><table>
+    <div class="boxed scroll"><table class="dense">
       <thead><tr><th>Step</th><th class="n">Start</th><th class="n">Duration</th><th class="n">CPU p90</th><th class="n">Memory peak</th><th class="n">FPS (active)</th><th class="n">Slow frames</th><th class="n">Frozen / hangs</th><th class="n">Down / up</th><th class="n">Energy avg</th><th class="n">Requests</th><th class="n">Load time</th></tr></thead>
       <tbody>
       {% for s in ctx.steps %}
         <tr>
-          <td>{{ s.name }}</td>
+          <td class="metric nowrap">{{ s.name }}</td>
           <td class="n"><button type="button" class="seek" data-t="{{ s.startS }}">{{ s.startS | clock }}</button></td>
           <td class="n">{% if s.durationMs is none %}<span class="nm">Not measured</span>{% else %}{{ (s.durationMs / 1000) | clock }}{% endif %}</td>
           <td class="n">{{ s.cpuP90 | num(2, "%") | nm }}</td>
@@ -389,7 +492,7 @@ try { var t = localStorage.getItem("ios-perf-theme"); if (t === "light" || t ===
       </tbody>
     </table></div>
   {% else %}
-    <p class="muted">No steps were marked in this run{% if r.source %} (BrowserStack does not record steps){% endif %}. Mark steps with <code>ios-perf step &lt;name&gt;</code> to get per-step results.</p>
+    <p class="muted">No steps were marked in this run{% if r.source %} (the imported report has no steps){% endif %}. Mark steps with <code>ios-perf step &lt;name&gt;</code> to get per-step results.</p>
   {% endif %}
   </div>
 </section>
@@ -419,7 +522,7 @@ try { var t = localStorage.getItem("ios-perf-theme"); if (t === "light" || t ===
         </table></div>
         <p class="muted" style="margin-top:8px">Cold p90 {{ st.cold.p90 | num(0, "ms") | nm }} over {{ st.cold.samplesMs | length }} launches · warm p90 {{ st.warm.p90 | num(0, "ms") | nm }} over {{ st.warm.samplesMs | length }} · {{ status(launch_status) }}</p>
         {% else %}
-        <p class="muted">Launch time was not captured in this run, so it is reported as not measured, not as 0 or a pass.{% if r.source %} (BrowserStack's report shows 0 / “&lt;1 s” for it.){% endif %}</p>
+        <p class="muted">Launch time was not captured in this run, so it is reported as not measured, not as 0 or a pass.{% if r.source %} (The imported report shows 0 / “&lt;1 s” for it.){% endif %}</p>
         {% endif %}
       </div>
     </div>
@@ -486,7 +589,7 @@ try { var t = localStorage.getItem("ios-perf-theme"); if (t === "light" || t ===
       </div>
       {{ chart("battery") }}
     </div>
-    <div class="split" style="margin-top:18px; padding-top:16px; border-top:1px solid var(--grid)">
+    <div class="split" style="margin-top:24px; padding-top:24px; border-top:1px solid var(--grid)">
       <div class="stats">
         {{ stats("energy") }}
       </div>
@@ -518,7 +621,7 @@ try { var t = localStorage.getItem("ios-perf-theme"); if (t === "light" || t ===
   <div class="card">
     <details style="margin-top:0">
       <summary>Data table (10-second averages)</summary>
-      <div class="boxed scroll" style="margin-top:10px"><table>
+      <div class="boxed scroll" style="margin-top:12px"><table>
         <thead><tr><th class="n">Time</th>{% for c in table.columns %}<th class="n">{{ c }}</th>{% endfor %}</tr></thead>
         <tbody>{% for row in table.rows %}<tr><td class="n">{{ row[0] | clock }}</td>{% for v in row[1:] %}<td class="n">{{ v | num(1) | dash }}</td>{% endfor %}</tr>{% endfor %}</tbody>
       </table></div>
@@ -556,10 +659,10 @@ try { var t = localStorage.getItem("ios-perf-theme"); if (t === "light" || t ===
       <span id="net-showing" class="muted"></span>
       <div class="pages" id="net-pages"></div>
     </div>
-    <p class="muted" style="margin-top:10px">URLs are shown without query strings, which can carry tokens.{% if not r.source %} The HAR is sanitized (credentials redacted, bodies removed). The proxy records all of the phone's HTTP(S) traffic, so requests from other apps and iOS itself are included.{% endif %} Click a time under “At” to jump the video there.</p>
+    <p class="muted" style="margin-top:12px">URLs are shown without query strings, which can carry tokens.{% if not r.source %} The HAR is sanitized (credentials redacted, bodies removed). The proxy records all of the phone's HTTP(S) traffic, so requests from other apps and iOS itself are included.{% endif %} Click a time under “At” to jump the video there.</p>
     <details>
       <summary>Busiest hosts</summary>
-      <div class="boxed" style="margin-top:10px"><table><thead><tr><th>Host</th><th class="n">Requests</th><th class="n">Failed</th><th class="n">Response data</th><th class="n">Avg time</th></tr></thead><tbody>
+      <div class="boxed" style="margin-top:12px"><table><thead><tr><th>Host</th><th class="n">Requests</th><th class="n">Failed</th><th class="n">Response data</th><th class="n">Avg time</th></tr></thead><tbody>
       {% for host in n.hosts %}<tr><td>{{ host.host }}</td><td class="n">{{ host.requests | num(0) }}</td><td class="n">{{ host.failed | num(0) }}</td><td class="n">{{ host.response_kb | num(1, "KB") }}</td><td class="n">{{ host.avg_ms | num(0, "ms") | nm }}</td></tr>{% endfor %}
       </tbody></table></div>
     </details>
@@ -572,7 +675,7 @@ try { var t = localStorage.getItem("ios-perf-theme"); if (t === "light" || t ===
   <h2 class="sec">Diagnostic Logs</h2>
   <div class="card">
     {% for line in ctx.diagnostics_text %}<p>{{ line }}</p>{% endfor %}
-    <div class="toolbar" style="margin-top:10px">
+    <div class="toolbar" style="margin-top:12px">
       {% if r.artifacts.syslog %}<a class="btn" href="{{ r.artifacts.syslog }}" download>Download device log</a>{% endif %}
       {% if r.artifacts.crashlogs and ctx.diagnostics.crash_reports %}<a class="btn" href="{{ r.artifacts.crashlogs }}">Open crash reports folder</a>{% endif %}
       {% if r.artifacts.timeseries %}<a class="btn" href="{{ r.artifacts.timeseries }}" download>Download timeseries (.csv)</a>{% endif %}
@@ -587,7 +690,7 @@ try { var t = localStorage.getItem("ios-perf-theme"); if (t === "light" || t ===
     {% if d.top_errors %}
     <details>
       <summary>Most repeated errors, all processes</summary>
-      <div class="boxed scroll" style="margin-top:10px"><table><thead><tr><th>Process</th><th>Message</th><th class="n">Count</th><th class="n">First at</th></tr></thead><tbody>
+      <div class="boxed scroll" style="margin-top:12px"><table><thead><tr><th>Process</th><th>Message</th><th class="n">Count</th><th class="n">First at</th></tr></thead><tbody>
       {% for e in d.top_errors %}<tr><td>{{ e.process }}</td><td class="url">{{ e.message }}</td><td class="n">{{ e.count }}</td><td class="n">{{ e.first_s | clock }}</td></tr>{% endfor %}
       </tbody></table></div>
     </details>
@@ -607,21 +710,21 @@ try { var t = localStorage.getItem("ios-perf-theme"); if (t === "light" || t ===
   <h2 class="sec">Test Conditions</h2>
   <div class="card">
     <div class="row">
-      <div class="boxed"><table><tbody>
-        <tr><th>Device</th><td>{{ r.device.name or "Unknown" }}{% if r.device.model %} ({{ r.device.model }}){% endif %}</td></tr>
-        <tr><th>iOS</th><td>{{ r.device.osVersion or "Unknown" }}</td></tr>
-        <tr><th>Chip</th><td>{{ r.device.cpu or "Unknown" }}</td></tr>
-        <tr><th>RAM</th><td>{{ r.device.ramMb | num(0, "MB") | unknown }}</td></tr>
-        <tr><th>Resolution</th><td>{{ r.device.resolution or "Unknown" }}</td></tr>
-        <tr><th>Charging</th><td>{% if r.conditions.charging is none %}Unknown{% elif r.conditions.charging %}Yes: battery figures are not valid{% else %}No{% endif %}</td></tr>
-        <tr><th>Temperature</th><td>{{ r.conditions.tempStartC | num(1, "°C") | unknown }} → {{ r.conditions.tempEndC | num(1, "°C") | unknown }}</td></tr>
-        <tr><th>Network</th><td>{{ r.conditions.network or "Unknown" }}</td></tr>
-        <tr><th>HTTP proxy</th><td>{% if r.conditions.proxy is none %}Unknown{% elif r.conditions.proxy %}Yes (HAR captured){% else %}No{% endif %}</td></tr>
-        <tr><th>CPU normalization</th><td>{{ rep.cpu.normalization }}</td></tr>
-      </tbody></table></div>
-      <div class="boxed"><table><thead><tr><th>Data captured</th><th>Available</th></tr></thead><tbody>
-        {% for label, v in availability %}<tr><td>{{ label }}</td><td>{% if v == "estimated" %}Estimated{% elif v %}Yes{% else %}<span class="nm">No</span>{% endif %}</td></tr>{% endfor %}
-      </tbody></table></div>
+      <dl class="kv">
+        <dt>Device</dt><dd>{{ r.device.name or "Unknown" }}{% if r.device.model %} ({{ r.device.model }}){% endif %}</dd>
+        <dt>iOS</dt><dd>{{ r.device.osVersion or "Unknown" }}</dd>
+        <dt>Chip</dt><dd>{{ r.device.cpu or "Unknown" }}</dd>
+        <dt>RAM</dt><dd>{{ r.device.ramMb | num(0, "MB") | unknown }}</dd>
+        <dt>Resolution</dt><dd>{{ r.device.resolution or "Unknown" }}</dd>
+        <dt>Charging</dt><dd>{% if r.conditions.charging is none %}Unknown{% elif r.conditions.charging %}Yes: battery figures are not valid{% else %}No{% endif %}</dd>
+        <dt>Temperature</dt><dd>{{ r.conditions.tempStartC | num(1, "°C") | unknown }} → {{ r.conditions.tempEndC | num(1, "°C") | unknown }}</dd>
+        <dt>Network</dt><dd>{{ r.conditions.network or "Unknown" }}</dd>
+        <dt>HTTP proxy</dt><dd>{% if r.conditions.proxy is none %}Unknown{% elif r.conditions.proxy %}Yes (HAR captured){% else %}No{% endif %}</dd>
+        <dt>CPU normalization</dt><dd>{{ rep.cpu.normalization }}</dd>
+      </dl>
+      <dl class="kv">
+        {% for label, v in availability %}<dt>{{ label }}</dt><dd>{% if v == "estimated" %}<span class="chip warning"><i aria-hidden="true"></i>Estimated</span>{% elif v %}<span class="chip good"><i aria-hidden="true"></i>Captured</span>{% else %}<span class="chip none"><i aria-hidden="true"></i>Not captured</span>{% endif %}</dd>{% endfor %}
+      </dl>
     </div>
     <h3>Metric definitions</h3>
     <dl class="defs">{% for term, text in ctx.definitions %}<dt>{{ term }}</dt><dd>{{ text }}</dd>{% endfor %}</dl>
@@ -649,7 +752,10 @@ try { var t = localStorage.getItem("ios-perf-theme"); if (t === "light" || t ===
 </section>
 {% endif %}
 
-<p class="muted" style="margin-top:18px">Generated by {{ h.tool }}. This file works offline{% if video_b64 %} and carries its own video{% else %}; keep it next to {{ r.artifacts.video or "the run's artifacts" }}{% endif %}.</p>
+<footer class="foot">
+  <span>Generated by {{ h.tool }}. Works offline{% if video_b64 %} and carries its own video{% else %}; keep it next to {{ r.artifacts.video or "the run's artifacts" }}{% endif %}.</span>
+  <span>{{ h.app }}{% if h.version %} {{ h.version }}{% endif %} · {{ h.date or "" }}</span>
+</footer>
 </main>
 </div>
 
@@ -753,8 +859,19 @@ try { var t = localStorage.getItem("ios-perf-theme"); if (t === "light" || t ===
     ["loadedmetadata", "loadeddata", "canplay"].forEach(function (ev) { video.addEventListener(ev, usable); });
     video.addEventListener("loadedmetadata", function () {
       if (video.currentTime === 0) video.currentTime = 0.001;  // show the first frame
+      fitScreen();
     });
-    if (video.readyState >= 1) { usable(); if (video.currentTime === 0) video.currentTime = 0.001; }
+    // Narrow the phone frame to the recording's shape (height stays what the column allows).
+    var screenBox = document.getElementById("screen");
+    var fitScreen = function () {
+      if (!video.videoWidth || !video.videoHeight) return;
+      screenBox.style.width = "";
+      var h = screenBox.clientHeight - 16, w = screenBox.clientWidth - 16;
+      var fit = Math.min(w, h * video.videoWidth / video.videoHeight);
+      if (fit > 0) screenBox.style.width = Math.round(fit + 16) + "px";
+    };
+    window.addEventListener("resize", fitScreen);
+    if (video.readyState >= 1) { usable(); fitScreen(); if (video.currentTime === 0) video.currentTime = 0.001; }
     else if (video.error) broken();
     var useFile = function (f) {
       if (!f || !/^video\/|\.(mp4|m4v|mov|webm)$/i.test(f.type || f.name)) return;
@@ -789,22 +906,38 @@ try { var t = localStorage.getItem("ios-perf-theme"); if (t === "light" || t ===
   });
 
   // ---- Charts
-  function vline(ctx, area, x, color, width) {
+  function vline(ctx, area, x, color, width, dash) {
     ctx.save(); ctx.strokeStyle = color; ctx.lineWidth = width;
+    if (dash) ctx.setLineDash(dash);
     ctx.beginPath(); ctx.moveTo(x, area.top); ctx.lineTo(x, area.bottom); ctx.stroke(); ctx.restore();
   }
+  // A colour with transparency, for the area under a line ("#0d9488" → rgba).
+  function alpha(color, a) {
+    var m = /^#([0-9a-f]{6})$/i.exec(color);
+    if (!m) return color;
+    var n = parseInt(m[1], 16);
+    return "rgba(" + (n >> 16) + "," + ((n >> 8) & 255) + "," + (n & 255) + "," + a + ")";
+  }
+  var FONT = getComputedStyle(document.body).fontFamily;
   // Step markers, the playback cursor and the hover crosshair, drawn over every chart.
   var overlay = {
     id: "overlay",
     afterDatasetsDraw: function (chart) {
       var ctx = chart.ctx, area = chart.chartArea, xs = chart.scales.x;
+      // Step lines: dashed and quiet; a label is drawn only where it does not run into the last one.
+      var free = -Infinity;
+      ctx.save(); ctx.font = "11px " + FONT;
       (D.steps || []).forEach(function (s) {
         if (s.startS < xs.min || s.startS > xs.max) return;
         var x = xs.getPixelForValue(s.startS);
-        vline(ctx, area, x, css("--step"), 1);
-        ctx.save(); ctx.fillStyle = css("--ink-2"); ctx.font = "11px system-ui, sans-serif";
-        ctx.fillText(s.name, x + 3, area.top + 10); ctx.restore();
+        vline(ctx, area, x, css("--step"), 1, [3, 3]);
+        var w = ctx.measureText(s.name).width;
+        if (x >= free && x + w + 4 <= area.right) {
+          ctx.fillStyle = css("--ink-3"); ctx.fillText(s.name, x + 4, area.top - 6);
+          free = x + w + 12;
+        }
       });
+      ctx.restore();
       var t = now();
       if (touched || t > 0) {
         if (t >= xs.min && t <= xs.max) vline(ctx, area, xs.getPixelForValue(t), css("--cursor"), 1.5);
@@ -823,29 +956,38 @@ try { var t = localStorage.getItem("ios-perf-theme"); if (t === "light" || t ===
     var chart = new Chart(el, {
       type: "line",
       data: {
-        datasets: spec.series.map(function (s) {
+        datasets: spec.series.map(function (s, i) {
+          // One series: a soft area under the line; several: lines only, so they stay readable.
+          var area = spec.series.length === 1;
           return {
             label: s.label, data: points(s.key), unit: spec.unit,
-            borderColor: css(s.var), backgroundColor: css(s.var), colorVar: s.var,
-            borderWidth: 1.5, pointRadius: 0, pointHoverRadius: 3, tension: 0,
+            borderColor: css(s.var), backgroundColor: area ? alpha(css(s.var), 0.1) : css(s.var),
+            colorVar: s.var, area: area, fill: area ? "origin" : false,
+            borderWidth: i === 0 ? 1.75 : 1.25, pointRadius: 0, pointHoverRadius: 3,
+            pointHoverBackgroundColor: css(s.var), pointHoverBorderWidth: 0,
+            cubicInterpolationMode: "monotone",  // smooth, but never past the measured values
             spanGaps: spec.spanGaps, borderJoinStyle: "round", borderCapStyle: "round"
           };
         })
       },
       options: {
         parsing: false, normalized: true, animation: false, maintainAspectRatio: false,
+        layout: { padding: { top: (D.steps || []).length ? 18 : 4 } },
         interaction: { mode: "index", intersect: false, axis: "x" },
         scales: {
           x: { type: "linear", min: 0, max: tMax,
-               ticks: { callback: clock, maxTicksLimit: 8, color: css("--ink-2"), font: { size: 11 } },
+               ticks: { callback: clock, maxTicksLimit: 8, color: css("--ink-3"), font: { size: 11, family: FONT } },
                grid: { display: false }, border: { color: css("--axis") } },
           y: { beginAtZero: true,
-               ticks: { maxTicksLimit: 5, color: css("--ink-2"), font: { size: 11 } },
-               grid: { color: css("--grid") }, border: { display: false } }
+               ticks: { maxTicksLimit: 4, color: css("--ink-3"), font: { size: 11, family: FONT }, padding: 8 },
+               grid: { color: css("--grid"), drawTicks: false }, border: { display: false } }
         },
         plugins: {
           legend: { display: false },
           tooltip: {
+            backgroundColor: css("--ink"), titleColor: css("--surface"), bodyColor: css("--surface"),
+            titleFont: { size: 12, weight: "600", family: FONT }, bodyFont: { size: 12, family: FONT },
+            padding: 8, cornerRadius: 8, boxWidth: 8, boxHeight: 8, boxPadding: 4, usePointStyle: true,
             callbacks: {
               title: function (items) { return items.length ? clock(items[0].parsed.x) : ""; },
               label: function (item) {
@@ -948,8 +1090,13 @@ try { var t = localStorage.getItem("ios-perf-theme"); if (t === "light" || t ===
   // ---- Light by default; the viewer's pick of dark (or back to light) is kept in this browser.
   function recolor() {
     charts.forEach(function (c) {
-      c.data.datasets.forEach(function (ds) { ds.borderColor = ds.backgroundColor = css(ds.colorVar); });
-      ["x", "y"].forEach(function (a) { c.options.scales[a].ticks.color = css("--ink-2"); });
+      c.data.datasets.forEach(function (ds) {
+        ds.borderColor = ds.pointHoverBackgroundColor = css(ds.colorVar);
+        ds.backgroundColor = ds.area ? alpha(css(ds.colorVar), 0.1) : css(ds.colorVar);
+      });
+      ["x", "y"].forEach(function (a) { c.options.scales[a].ticks.color = css("--ink-3"); });
+      var tip = c.options.plugins.tooltip;
+      tip.backgroundColor = css("--ink"); tip.titleColor = tip.bodyColor = css("--surface");
       c.options.scales.y.grid.color = css("--grid");
       c.options.scales.x.border.color = css("--axis");
       c.update("none");
@@ -959,7 +1106,8 @@ try { var t = localStorage.getItem("ios-perf-theme"); if (t === "light" || t ===
   function isDark() { return root.getAttribute("data-theme") === "dark"; }
   function label() {
     var dark = isDark();
-    toggle.textContent = dark ? "☀ Light mode" : "☾ Dark mode";
+    toggle.textContent = dark ? "☀" : "☾";
+    toggle.title = dark ? "Light mode" : "Dark mode";
     toggle.setAttribute("aria-label", dark ? "Switch to light mode" : "Switch to dark mode");
   }
   if (toggle) {

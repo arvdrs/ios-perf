@@ -294,7 +294,7 @@ def test_summary_docx_follows_the_report(tmp_path: Path) -> None:
     steps = next(t for t in d.tables if t.rows[0].cells[0].text == "Step")
     assert steps.rows[1].cells[0].text == "login"
     assert len(steps.columns) == 12
-    limits = d.tables[0]
+    limits = next(t for t in d.tables if t.rows[0].cells[0].text == "Metric")
     status = {row.cells[0].text: row.cells[4].paragraphs[0].runs[-1] for row in limits.rows[1:]}
     assert status["App launch time"].text == "Not measured"
     assert status["App launch time"].font.color.rgb is not None

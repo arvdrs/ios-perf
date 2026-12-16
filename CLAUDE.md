@@ -168,6 +168,7 @@ ios-perf-tool/
 │       ├── server.py          # 127.0.0.1 server, token link → cookie, JSON API, result files
 │       ├── runner.py          # one `ios-perf run --events` child at a time; its events → state
 │       ├── devices.py         # device list + installed apps (lockdown only, no tunnel), doctor child
+│       ├── icons.py           # app icons from SpringBoard (lockdown), cached in ~/.ios-perf/icons/
 │       ├── runs.py            # result packages list, compare (reports.build with a baseline)
 │       ├── models.py          # iPhone marketing names
 │       └── static/            # index.html, app.js, app.css, logo.svg (no CDN, system fonts)
@@ -213,6 +214,13 @@ system fonts and no third-party names or assets. Rules:
 - Security: listens on 127.0.0.1 only; Host header checked; access by a token link
   (`~/.ios-perf/ui_token`, 0600; next to `IOS_PERF_STATE_DIR` when set) that sets an HttpOnly,
   SameSite=Strict cookie; POSTs must be JSON; result files served only from inside `results/`.
+- App icons come from the iPhone's SpringBoard service (lockdown, no tunnel), one background job per
+  phone when its app list loads, kept as `icons/<bundle id>.png` next to the runs state folder
+  (refreshed after 7 days), so the Runs page shows them when the phone is unplugged. No icon → the
+  app's letter tile.
+- Visual rules (2026-12-16; the tool-wide design language is in section 10): text sizes
+  11/12/13/14/16/20/22 px only; spacing on a 4 px grid; the session screen is dark throughout (the side panel re-colours the shared components through CSS
+  variables); IDs (bundle ID, result folder) go in tooltips, not on cards and rows.
 - Compare = `reports.build.build_reports(run, baseline)`: it rewrites the newer run's `report.html`
   with the comparison section.
 - While recording, `run --events` sends `capture` events every 3 s (video frames, time since the
@@ -435,12 +443,23 @@ report's sections in the same order (sections 1–4, 6–10 below; metric sectio
 without the charts and video; its request and error tables keep the top 10 (failed requests: 20).
 URLs are shown without query strings (they can carry tokens). Memory growth ≥ 50 % is listed as a
 top issue (`narrative.MEMORY_GROWTH_ISSUE_PCT`).
-Layout (decided 2026-12-15): follows the BrowserStack report the team uses: dark top bar, the run's
+Layout (decided 2026-12-15): follows the BrowserStack report the team uses: a top bar, the run's
 video in a sticky left column, a player bar (play, scrubber with step ticks) along the bottom that
 moves a cursor across every chart; clicking a chart, a step start, a request or an error time seeks
 there. Without a playable video the player drives a timer. Our own branding only (no BrowserStack name or assets).
+**Decided 2026-12-16: one design language for the UI, `report.html` and `summary.docx`**, so a report
+can go to a client or stakeholder as is: minimal and light, one teal accent (`#0d9488`, darker
+`#0f766e` for text), slate greys (`#0f172a` text, `#475569` secondary, `#94a3b8` faint, `#e2e8f0`
+lines, `#f4f6fa` page), system fonts (Calibri in Word), text sizes 11/12/13/14/16/20/22 px (28 px for
+the report title only), spacing on a 4 px grid, hairline borders instead of shadows and grids, and
+colour only where a value has a status (green `#15803d` / amber `#b45309` / red `#b91c1c` text on a
+tint; grey for not measured), shown as a soft pill or a dot, never an arrow. The report opens with a
+cover: app and version, a verdict (Needs attention / Review the warnings / All measured checks
+passed) with the failed / warning / passed / not measured counts, and the test facts. Charts: the
+teal-led series palette, a soft area under single-series lines, monotone smoothing (never past the
+measured values), dashed step lines whose labels are skipped where they would overlap.
 Sections, in order (ids in brackets):
-1. Header [header]: app, version, device, iOS, date, duration, mode, tool version
+1. Header [header]: the cover: app, version, bundle ID, verdict and audit counts, device, iOS, date, duration, test name, mode
 2. Conclusion [conclusion]: Issues Detected (top issues in plain language), Passed Audits, Not Measured, summary
 3. Results against limits [limits] (threshold table with status colours)
 4. Per-step table [steps]: duration, CPU p90, memory peak, FPS (active), slow frames, frozen/hangs, network, energy, requests, load time

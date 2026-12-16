@@ -23,7 +23,7 @@ METRIC_DEFINITIONS: tuple[tuple[str, str], ...] = (
     (
         "Memory",
         "physFootprint in MB: the figure iOS uses to decide when to terminate an app. "
-        "BrowserStack's “Memory Used” is the anonymous-memory figure and is shown separately.",
+        "Anonymous memory, which some tools report as “Memory Used”, is shown separately.",
     ),
     (
         "Active second",
@@ -31,8 +31,8 @@ METRIC_DEFINITIONS: tuple[tuple[str, str], ...] = (
     ),
     (
         "Idle second",
-        "A second with no screen change. Excluded from the headline FPS (BrowserStack includes "
-        "idle seconds, which lowers its average).",
+        "A second with no screen change. Excluded from the headline FPS (counting idle seconds "
+        "as 0 FPS would lower the average).",
     ),
     (
         "Slow frame %",

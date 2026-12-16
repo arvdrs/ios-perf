@@ -129,7 +129,10 @@ const fmt = {
     if (!iso) return "—";
     const d = new Date(iso);
     if (Number.isNaN(d.getTime())) return iso;
-    return d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+    // The year only when it is not this year: "16 Dec, 12:32".
+    const opts = { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" };
+    if (d.getFullYear() !== new Date().getFullYear()) opts.year = "numeric";
+    return d.toLocaleString(undefined, opts);
   },
 };
 
@@ -139,15 +142,25 @@ function hue(text) {
   return x % 360;
 }
 
-function appIcon(app, cls = "app-icon") {
+/** The app's real icon (read from the iPhone, cached on disk); its letter shows until it loads. */
+function appIcon(app, cls = "app-icon", udid = null) {
   const label = (app && (app.name || app.bundleId)) || "?";
   const letter = label.replace(/[^\p{L}\p{N}]/gu, "").charAt(0).toUpperCase() || "?";
   const hh = hue((app && app.bundleId) || label);
-  return h("div", {
+  const tile = h("div", {
     class: cls,
-    style: `background: linear-gradient(135deg, hsl(${hh} 62% 48%), hsl(${(hh + 30) % 360} 62% 38%))`,
+    style: `background: linear-gradient(135deg, hsl(${hh} 55% 50%), hsl(${(hh + 30) % 360} 55% 40%))`,
     "aria-hidden": "true",
   }, letter);
+  if (app && app.bundleId) {
+    const q = new URLSearchParams({ bundle: app.bundleId });
+    if (udid) q.set("udid", udid);
+    const img = h("img", { alt: "", loading: "lazy", decoding: "async", src: `/api/icon?${q}` });
+    img.addEventListener("load", () => tile.classList.add("has-img"));
+    img.addEventListener("error", () => img.remove());
+    tile.appendChild(img);
+  }
+  return tile;
 }
 
 function appVersion(app) {
@@ -293,6 +306,13 @@ function render() {
   });
   if (r !== "session") stopFrames();
   closeDrawer();
+  // A short fade when the screen changes (not on the live refreshes that re-render it).
+  const v = view();
+  v.classList.remove("enter");
+  void v.offsetWidth;
+  v.classList.add("enter");
+  clearTimeout(render.fade);
+  render.fade = setTimeout(() => v.classList.remove("enter"), 260);
   if (r === "session") renderSession();
   else if (r === "runs") renderRuns();
   else if (r === "compare") renderCompare();
@@ -332,7 +352,10 @@ function renderRail() {
   const body = document.getElementById("rail-body");
   if (!body) return;
   if (!S.devicesLoaded) {
-    replace(body, h("div", { class: "empty" }, h("span", { class: "spinner" }), h("p", {}, "Looking for iPhones…")));
+    replace(body, h("div", { "aria-busy": "true", "aria-label": "Looking for iPhones" },
+      [1, 2].map(() => h("div", { class: "device skeleton-row" },
+        h("div", { class: "skeleton", style: "width:30px;height:46px;border-radius:8px" }),
+        h("div", { class: "grow" }, h("div", { class: "skeleton line", style: "width:70%" }), h("div", { class: "skeleton line", style: "width:45%" }))))));
     return;
   }
   if (!S.devices.length) {
@@ -431,11 +454,9 @@ function renderPicker() {
   append(inner, [h("div", { class: "picker-tools" },
     h("div", { class: "search" }, icon("search"), search),
     h("button", { class: "btn", onclick: () => loadApps(d.udid, true) }, icon("refresh"), "Refresh apps")),
-  h("div", { id: "app-grid" }),
-  h("div", { class: "recent", id: "recent" })]);
+  h("div", { id: "app-grid" })]);
   replace(el, inner);
   renderAppGrid();
-  renderRecent();
 }
 
 function renderAppGrid() {
@@ -444,7 +465,10 @@ function renderAppGrid() {
   const d = currentDevice();
   if (!d) return;
   if (S.appsLoading[d.udid] && !S.apps[d.udid]) {
-    replace(grid, h("div", { class: "empty" }, h("span", { class: "spinner" }), h("p", {}, "Reading the apps on the iPhone…")));
+    replace(grid, h("div", { class: "apps", "aria-busy": "true", "aria-label": "Reading the apps on the iPhone" },
+      Array.from({ length: 12 }, () => h("div", { class: "app-card skeleton-card" },
+        h("div", { class: "skeleton", style: "width:48px;height:48px;border-radius:12px" }),
+        h("div", { class: "grow" }, h("div", { class: "skeleton line", style: "width:65%" }), h("div", { class: "skeleton line", style: "width:35%" }))))));
     return;
   }
   if (S.appsError[d.udid]) {
@@ -461,24 +485,11 @@ function renderAppGrid() {
     return;
   }
   replace(grid, h("div", { class: "apps" }, apps.map((a) =>
-    h("button", { class: "app-card", onclick: () => openDrawer(a), title: a.bundleId },
-      appIcon(a),
+    h("button", { class: "app-card", onclick: () => openDrawer(a), title: `${a.name || a.bundleId}\n${a.bundleId}` },
+      appIcon(a, "app-icon", d.udid),
       h("div", { class: "app-text" },
         h("div", { class: "app-name" }, a.name || a.bundleId),
-        h("div", { class: "app-sub" }, appVersion(a) || "—"),
-        h("div", { class: "app-sub mono" }, a.bundleId))))));
-}
-
-async function renderRecent() {
-  const el = document.getElementById("recent");
-  if (!el) return;
-  let runs = [];
-  try { runs = await loadRuns(); } catch { return; }
-  runs = runs.filter((r) => !r.imported).slice(0, 5);
-  if (!runs.length) { replace(el); return; }
-  replace(el,
-    h("h3", {}, "Recent tests"),
-    h("div", { class: "card table-wrap" }, runsTable(runs, { compact: true })));
+        h("div", { class: "app-sub" }, a.version || a.build || "—"))))));
 }
 
 function notice(kind, iconName, ...text) {
@@ -520,7 +531,7 @@ async function openDrawer(app) {
   const stepsBox = h("div");
   const checksBox = h("div");
   const startBtn = h("button", { class: "btn btn-primary btn-lg", onclick: start }, icon("rec"), "Start test");
-  const footNote = h("span", { class: "muted", style: "font-size:12.5px;flex:1" });
+  const footNote = h("span", { class: "muted", style: "font-size:12px;flex:1" });
 
   function renderSteps() {
     const seg = h("div", { class: "seg", role: "tablist" },
@@ -631,11 +642,11 @@ async function openDrawer(app) {
   drawer = h("div", { class: "scrim", onclick: (e) => { if (e.target === drawer) closeDrawer(); } },
     h("div", { class: "drawer", role: "dialog", "aria-modal": "true", "aria-label": "Start a test" },
       h("div", { class: "drawer-head" },
-        appIcon(app, "app-icon lg"),
+        appIcon(app, "app-icon lg", d.udid),
         h("div", { class: "grow" },
           h("h2", {}, app.name || app.bundleId),
-          h("div", { class: "muted", style: "font-size:12.5px" }, `${appVersion(app)} · ${app.bundleId}`),
-          h("div", { class: "muted", style: "font-size:12.5px" }, `on ${d.model || "iPhone"} · iOS ${d.iosVersion || "?"}`)),
+          h("div", { class: "muted small" }, `${appVersion(app)} · ${app.bundleId}`),
+          h("div", { class: "muted small" }, `on ${d.model || "iPhone"} · iOS ${d.iosVersion || "?"}`)),
         h("button", { class: "icon-btn", "aria-label": "Close", onclick: closeDrawer }, icon("x"))),
       h("div", { class: "drawer-body" },
         h("div", { class: "section" },
@@ -773,7 +784,7 @@ function renderSession() {
       h("a", { class: "btn btn-sm btn-bar", href: "#/live", title: "Back to Home (a running test keeps recording)" },
         h("span", { "aria-hidden": "true" }, "←"), "Home"),
       h("span", { class: "sbar-sep" }),
-      appIcon(app),
+      appIcon(app, "app-icon", s.udid),
       h("div", { class: "sbar-title" },
         h("b", { id: "s-app" }, `${app.name} ${appVersion(app)}`.trim()),
         h("span", { id: "s-device" }, deviceLine(s))),
@@ -1030,7 +1041,7 @@ function renderPanel() {
     if (s.journey.length) {
       const done = new Set(marked.map((m) => m.name));
       const current = marked.length ? marked[marked.length - 1].name : null;
-      kids.push(h("h3", { style: "margin:6px 0 4px" }, "Journey"));
+      kids.push(h("h3", { style: "margin:8px 0 4px" }, "Journey"));
       kids.push(h("ol", { class: "steplist" }, s.journey.map((name, i) => {
         const m = marked.filter((x) => x.name === name).pop();
         return h("li", { class: name === current ? "current" : done.has(name) ? "done" : "" },
@@ -1040,7 +1051,7 @@ function renderPanel() {
     }
     const extraMarks = marked.filter((m) => !s.journey.includes(m.name));
     if (extraMarks.length || (!s.journey.length && marked.length)) {
-      kids.push(h("h3", { style: "margin:14px 0 4px" }, s.journey.length ? "Other steps" : "Marked steps"));
+      kids.push(h("h3", { style: "margin:16px 0 4px" }, s.journey.length ? "Other steps" : "Marked steps"));
       kids.push(h("ol", { class: "steplist" }, (s.journey.length ? extraMarks : marked).map((m, i, arr) =>
         h("li", { class: i === arr.length - 1 && s.active ? "current" : "done" },
           h("span", { class: "num" }, String(i + 1)), m.name, h("span", { class: "t" }, fmt.clock(m.t))))));
@@ -1179,7 +1190,7 @@ async function renderOverlay() {
         metric("Slow frames", fmt.short(hl.slowFramePct, 2, "%")),
         metric("Cold start p50", fmt.short(hl.coldP50, 0, "ms")),
         metric("API requests", fmt.short(hl.requests, 0))),
-      (run.problems || []).map((pr) => h("div", { class: "notice notice-warn", style: "margin-top:10px" }, icon("alert"),
+      (run.problems || []).map((pr) => h("div", { class: "notice notice-warn", style: "margin-top:12px" }, icon("alert"),
         h("div", {}, h("b", {}, `${pr.name} missing: `), pr.reason))),
     ] : notice("warn", "alert", "The run's summary could not be read; open the results folder."),
     h("div", { class: "actions" },
@@ -1208,38 +1219,39 @@ function previousOf(run, runs) {
   return runs.find((r) => r.folder !== run.folder && r.app.bundleId === run.app.bundleId && (r.startTime || "") < (run.startTime || ""));
 }
 
-function runsTable(runs, opts = {}) {
+function runsTable(runs) {
   const all = S.runs || runs;
   const sel = new Set(S.runsSelected);
   return h("table", { class: "grid" },
     h("thead", {}, h("tr", {},
-      opts.compact ? null : h("th", { style: "width:34px" }),
+      h("th", { style: "width:34px" }),
       h("th", {}, "Test"), h("th", {}, "App"), h("th", {}, "iPhone"), h("th", {}, "Date"),
       h("th", { class: "num" }, "Duration"), h("th", {}, "Results"),
-      opts.compact ? null : h("th", { class: "num" }, "CPU avg"),
-      opts.compact ? null : h("th", { class: "num" }, "Memory avg"),
-      opts.compact ? null : h("th", { class: "num" }, "FPS"),
+      h("th", { class: "num" }, "CPU avg"),
+      h("th", { class: "num" }, "Memory avg"),
+      h("th", { class: "num" }, "FPS"),
       h("th", {}))),
     h("tbody", {}, runs.map((r) => {
       const prev = previousOf(r, all);
       return h("tr", { class: sel.has(r.folder) ? "selected" : "" },
-        opts.compact ? null : h("td", {}, h("input", { type: "checkbox", checked: sel.has(r.folder), "aria-label": `Select ${r.name}`,
+        h("td", {}, h("input", { type: "checkbox", checked: sel.has(r.folder), "aria-label": `Select ${r.name}`,
           onchange: (e) => toggleRun(r.folder, e.target.checked) })),
-        h("td", { class: "run-title" }, h("b", {}, r.name || r.folder), h("small", { class: "mono" }, r.imported ? "BrowserStack import" : r.folder)),
+        h("td", { class: "run-title", title: r.folder }, h("b", {}, r.name || r.folder),
+          r.imported ? h("small", {}, "BrowserStack import") : null),
         h("td", {}, h("div", { style: "display:flex;gap:8px;align-items:center" },
-          appIcon(r.app, "app-icon"), h("div", { class: "app-text" }, h("div", { class: "app-name" }, r.app.name || r.app.bundleId || "—"),
+          appIcon(r.app, "app-icon"), h("div", { class: "app-text", title: [r.app.bundleId, appVersion(r.app)].filter(Boolean).join("\n") }, h("div", { class: "app-name" }, r.app.name || r.app.bundleId || "—"),
             h("div", { class: "app-sub" }, appVersion(r.app))))),
-        h("td", {}, h("div", {}, r.device.name || r.device.model || "—"), h("small", { class: "muted" }, r.device.osVersion ? `iOS ${r.device.osVersion}` : "")),
+        h("td", { class: "nowrap" }, h("div", {}, r.device.name || r.device.model || "—"), h("small", { class: "muted" }, r.device.osVersion ? `iOS ${r.device.osVersion}` : "")),
         h("td", { class: "nowrap" }, fmt.date(r.startTime)),
         h("td", { class: "num nowrap" }, fmt.duration(r.durationS)),
         h("td", {}, auditChips(r.audits)),
-        opts.compact ? null : h("td", { class: "num" }, fmt.short(r.headline.cpuAvg, 1, "%")),
-        opts.compact ? null : h("td", { class: "num" }, fmt.short(r.headline.memAvgMb, 0, "MB")),
-        opts.compact ? null : h("td", { class: "num" }, fmt.short(r.headline.fpsActive, 1)),
+        h("td", { class: "num" }, fmt.short(r.headline.cpuAvg, 1, "%")),
+        h("td", { class: "num" }, fmt.short(r.headline.memAvgMb, 0, "MB")),
+        h("td", { class: "num" }, fmt.short(r.headline.fpsActive, 1)),
         h("td", {}, h("div", { class: "row-actions" },
           r.report ? h("a", { class: "btn btn-sm", href: `/results/${encodeURIComponent(r.folder)}/${r.report}`, target: "_blank", rel: "noopener" }, icon("external"), "Report") : null,
           prev ? h("a", { class: "btn btn-sm", href: `#/compare?b=${encodeURIComponent(prev.folder)}&r=${encodeURIComponent(r.folder)}&go=1`,
-            title: `Compare with ${prev.name}` }, icon("compare"), "vs previous") : null)));
+            title: `Compare with the previous run of this app: ${prev.name}`, "aria-label": `Compare with ${prev.name}` }, icon("compare")) : null)));
     })));
 }
 

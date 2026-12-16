@@ -31,7 +31,7 @@ _PKG = files("ios_perf.reports")
 CHART_SPECS: tuple[dict[str, Any], ...] = (
     {"id": "fps", "unit": "fps", "sub": "Frames per second (idle seconds show as 0)",
      "series": [{"key": "fps", "label": "Frames per second", "var": "--series-1"},
-                {"key": "slowFrames", "label": "Slow frames / second", "var": "--series-3"}]},
+                {"key": "slowFrames", "label": "Slow frames / second", "var": "--series-2"}]},
     {"id": "memory", "unit": "MB", "sub": "MB (physFootprint)",
      "series": [{"key": "memory", "label": "Memory", "var": "--series-1"}]},
     {"id": "cpu", "unit": "%",

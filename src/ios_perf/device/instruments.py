@@ -52,6 +52,7 @@ from pymobiledevice3.services.dvt.instruments.process_control import ProcessCont
 from pymobiledevice3.services.dvt.instruments.screenshot import Screenshot
 from pymobiledevice3.services.dvt.instruments.sysmontap import Sysmontap
 from pymobiledevice3.services.installation_proxy import InstallationProxyService
+from pymobiledevice3.services.springboard import SpringBoardServicesService
 
 from ios_perf.device.connection import translate
 from ios_perf.device.types import ErrorKind, LaunchSignpost
@@ -217,6 +218,27 @@ async def installed_apps(lockdown: Any) -> list[InstalledApp]:
         for bundle_id, app in apps.items()
     ]
     return sorted(out, key=lambda a: ((a.name or a.bundle_id).lower(), a.bundle_id))
+
+
+async def app_icons(lockdown: Any, bundle_ids: list[str]) -> dict[str, bytes]:
+    """Home-screen icons (PNG) of installed apps, over one SpringBoard session.
+
+    Apps without an icon (or that fail) are left out; one bad app does not stop the rest.
+    """
+    out: dict[str, bytes] = {}
+    try:
+        async with SpringBoardServicesService(lockdown=lockdown) as springboard:
+            for bundle_id in bundle_ids:
+                try:
+                    png = await springboard.get_icon_pngdata(bundle_id)
+                except Exception:
+                    log.debug("no icon for %s", bundle_id, exc_info=True)
+                    continue
+                if png:
+                    out[bundle_id] = bytes(png)
+    except Exception as exc:
+        raise translate(exc, ErrorKind.SERVICE) from exc
+    return out
 
 
 #: iOS's own launch measurement signposts (what Xcode's launch metrics are built on).

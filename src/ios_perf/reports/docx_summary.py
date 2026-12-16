@@ -19,6 +19,8 @@ from docx import Document
 from docx.document import Document as DocumentType
 from docx.enum.table import WD_TABLE_ALIGNMENT
 from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
 from docx.shared import Cm, Pt, RGBColor
 from docx.table import Table
 from docx.text.paragraph import Paragraph
@@ -34,10 +36,18 @@ _STATUS_WORD = {
     "fail": "Fail",
     "not_measured": "Not measured",
 }
-_RED = RGBColor(0xC6, 0x28, 0x28)
-_AMBER = RGBColor(0xA8, 0x60, 0x00)
-_GREEN = RGBColor(0x2E, 0x7D, 0x32)
-_GREY = RGBColor(0x75, 0x75, 0x75)
+# The design language of report.html and the UI: slate text, one teal accent, status colours only
+# where a value has a status, hairline rules instead of grids.
+_INK = RGBColor(0x0F, 0x17, 0x2A)
+_INK_2 = RGBColor(0x47, 0x55, 0x69)
+_TEAL = RGBColor(0x0F, 0x76, 0x6E)
+_RED = RGBColor(0xB9, 0x1C, 0x1C)
+_AMBER = RGBColor(0xB4, 0x53, 0x09)
+_GREEN = RGBColor(0x15, 0x80, 0x3D)
+_GREY = RGBColor(0x64, 0x74, 0x8B)
+_RULE = "E2E8F0"  # row rules
+_RULE_HEAD = "CBD5E1"  # under the header row
+_FONT = "Calibri"
 _STATUS_COLOUR = {"fail": _RED, "warn": _AMBER, "pass": _GREEN, "not_measured": _GREY}
 
 #: Rows kept in the request and error tables (the full lists are in report.html).
@@ -55,9 +65,66 @@ def _bullets(doc: DocumentType, lines: list[str]) -> None:
 def _muted(doc: DocumentType, text: str) -> Paragraph:
     p = doc.add_paragraph()
     run = p.add_run(text)
-    run.italic = True
     run.font.color.rgb = _GREY
     return p
+
+
+def _style(doc: DocumentType) -> None:
+    """Calibri in slate, quiet headings (no Word blue), comfortable spacing."""
+    normal = doc.styles["Normal"]
+    normal.font.name = _FONT
+    normal.font.size = Pt(10.5)
+    normal.font.color.rgb = _INK
+    normal.paragraph_format.space_after = Pt(4)
+    normal.paragraph_format.line_spacing = 1.15
+    for name, size, colour, before, after in (
+        ("Title", 24, _TEAL, 0, 2),
+        ("Heading 1", 15, _INK, 20, 6),
+        ("Heading 2", 11.5, _INK_2, 12, 4),
+    ):
+        st = doc.styles[name]
+        st.font.name = _FONT
+        st.font.size = Pt(size)
+        st.font.bold = True
+        st.font.italic = False
+        st.font.color.rgb = colour
+        st.paragraph_format.space_before = Pt(before)
+        st.paragraph_format.space_after = Pt(after)
+        # Word's own heading fonts and the title's bottom rule are replaced by ours.
+        rpr = st.element.get_or_add_rPr()
+        fonts = rpr.find(qn("w:rFonts"))
+        if fonts is not None:
+            for attr in ("w:asciiTheme", "w:hAnsiTheme", "w:eastAsiaTheme", "w:cstheme"):
+                fonts.attrib.pop(qn(attr), None)
+        ppr = st.element.get_or_add_pPr()
+        border = ppr.find(qn("w:pBdr"))
+        if border is not None:
+            ppr.remove(border)
+    doc.styles["Heading 1"].paragraph_format.keep_with_next = True
+
+
+def _border(cell: object, edge: str, colour: str, size: int = 4) -> None:
+    """A single line on one edge of a table cell (size in eighths of a point)."""
+    tc_pr = cell._tc.get_or_add_tcPr()  # type: ignore[attr-defined]
+    borders = tc_pr.find(qn("w:tcBorders"))
+    if borders is None:
+        borders = OxmlElement("w:tcBorders")
+        tc_pr.append(borders)
+    line = OxmlElement(f"w:{edge}")
+    line.set(qn("w:val"), "single")
+    line.set(qn("w:sz"), str(size))
+    line.set(qn("w:color"), colour)
+    borders.append(line)
+
+
+def _no_table_borders(table: Table) -> None:
+    tbl_pr = table._tbl.tblPr
+    borders = OxmlElement("w:tblBorders")
+    for edge in ("top", "left", "bottom", "right", "insideH", "insideV"):
+        line = OxmlElement(f"w:{edge}")
+        line.set(qn("w:val"), "nil")
+        borders.append(line)
+    tbl_pr.append(borders)
 
 
 def _table(
@@ -74,23 +141,32 @@ def _table(
     """
     numeric = numeric or set()
     table: Table = doc.add_table(rows=len(rows) + 1, cols=len(header))
-    table.style = "Light Grid Accent 1"
+    _no_table_borders(table)
     table.alignment = WD_TABLE_ALIGNMENT.LEFT
     if widths:
         table.autofit = False
         for column, w in zip(table.columns, widths, strict=True):
             column.width = Cm(w)
-    for row, texts in zip(table.rows, [header, *rows], strict=True):
+    for row_no, (row, texts) in enumerate(zip(table.rows, [header, *rows], strict=True)):
         row_cells = row.cells
         if widths:
             for cell, w in zip(row_cells, widths, strict=True):
                 cell.width = Cm(w)
+        is_head = row_no == 0
         for i, (cell, text) in enumerate(zip(row_cells, texts, strict=True)):
             p = cell.paragraphs[0]
+            p.paragraph_format.space_before = Pt(3)
+            p.paragraph_format.space_after = Pt(3)
             run = p.add_run(text)
-            run.font.size = Pt(size)
+            run.font.size = Pt(size - 1.5 if is_head else size)
+            if is_head:
+                run.bold = True
+                run.font.all_caps = True  # shown in capitals; the text itself stays as written
+                run.font.color.rgb = _GREY
+                _border(cell, "bottom", _RULE_HEAD, 6)
+            else:
+                _border(cell, "bottom", _RULE)
             if text == NOT_MEASURED:
-                run.italic = True
                 run.font.color.rgb = _GREY
             if i in numeric:
                 p.alignment = WD_ALIGN_PARAGRAPH.RIGHT
@@ -112,7 +188,7 @@ def _colour_status(table: Table, col: int, statuses: list[str]) -> None:
 
 
 def _stat(doc: DocumentType, h: Headline, audit: dict[str, AuditRow]) -> None:
-    """One headline: "Label: value", coloured with ▲ above a limit, as in the report."""
+    """One headline: "Label: value", coloured with a status dot above a limit, as in the report."""
     p = doc.add_paragraph()
     p.paragraph_format.space_after = Pt(2)
     p.add_run(f"{h.label}: ")
@@ -122,16 +198,15 @@ def _stat(doc: DocumentType, h: Headline, audit: dict[str, AuditRow]) -> None:
         value.bold = True
         if not h.measured:
             value.bold = False
-            value.italic = True
             value.font.color.rgb = _GREY
         elif a is not None and a.status in ("fail", "warn"):
-            value.text = f"▲ {h.value}"
+            value.text = f"● {h.value}"
             value.font.color.rgb = _STATUS_COLOUR[a.status]
             level = "error" if a.status == "fail" else "warning"
             limit = a.error if a.status == "fail" else a.warn
             p.add_run(f" (above the {level} level, {fmt_num(limit, 2, a.unit)})")
     if h.note:
-        note = p.add_run(f" — {h.note}" if h.value else h.note)
+        note = p.add_run(f" · {h.note}" if h.value else h.note)
         note.font.color.rgb = _GREY
 
 
@@ -203,38 +278,70 @@ def build_docx(ctx: ReportContext) -> DocumentType:
     counts = ctx.counts
 
     doc = Document()
-    doc.styles["Normal"].font.name = "Calibri"
-    doc.styles["Normal"].font.size = Pt(10.5)
+    _style(doc)
     for section in doc.sections:
         section.left_margin = section.right_margin = Cm(2)
         section.top_margin = section.bottom_margin = Cm(1.8)
 
     # 1. Header
     doc.add_heading("Performance Summary", level=0)
-    version = (f" v{h.version}" + (f" ({h.build})" if h.build else "")) if h.version else ""
-    title = doc.add_paragraph().add_run(f"{h.app}{version} • {h.device or 'Unknown device'}")
+    version = (f" {h.version}" + (f" ({h.build})" if h.build else "")) if h.version else ""
+    title = doc.add_paragraph().add_run(f"{h.app}{version}")
     title.bold = True
-    title.font.size = Pt(14)
-    meta = [
-        h.bundle_id or "Unknown app",
-        f"iOS {h.os_version or 'unknown'}",
-        h.date or "Unknown date",
-        f"Duration {h.duration}",
-        h.mode.capitalize(),
-        h.tool,
-    ]
-    _muted(doc, " • ".join(meta))
+    title.font.size = Pt(16)
+    if h.bundle_id:
+        _muted(doc, h.bundle_id)
     if h.source:
         _muted(doc, h.source)
+    # The verdict and the audit counts, as on the report's cover.
+    if counts["fail"]:
+        verdict, colour = "Needs attention", _RED
+    elif counts["warn"]:
+        verdict, colour = "Review the warnings", _AMBER
+    elif counts["pass"]:
+        verdict, colour = "All measured checks passed", _GREEN
+    else:
+        verdict, colour = "Nothing could be judged", _AMBER
+    verdict_p = doc.add_paragraph()
+    verdict_p.paragraph_format.space_before = Pt(6)
+    v = verdict_p.add_run(f"● {verdict}")
+    v.bold = True
+    v.font.color.rgb = colour
+    tally = (
+        f"{counts['fail']} failed · {counts['warn']} "
+        f"{'warning' if counts['warn'] == 1 else 'warnings'} · {counts['pass']} passed · "
+        f"{counts['not_measured']} not measured"
+    )
+    verdict_p.add_run(f"     {tally}").font.color.rgb = _INK_2
+    facts = [
+        ("Device", h.device or "Unknown device"),
+        ("iOS", h.os_version or "Unknown"),
+        ("Tested", h.date or "Unknown date"),
+        ("Duration", h.duration),
+        ("Test name", r.name),
+        ("Mode", h.mode.capitalize()),
+    ]
+    grid = doc.add_table(rows=2, cols=len(facts))
+    _no_table_borders(grid)
+    for i, (label, value) in enumerate(facts):
+        top, bottom = grid.rows[0].cells[i], grid.rows[1].cells[i]
+        _border(top, "top", _RULE)
+        lab = top.paragraphs[0].add_run(label)
+        lab.font.size = Pt(8.5)
+        lab.font.color.rgb = _GREY
+        top.paragraphs[0].paragraph_format.space_before = Pt(6)
+        top.paragraphs[0].paragraph_format.space_after = Pt(0)
+        val = bottom.paragraphs[0].add_run(value)
+        val.font.size = Pt(9.5)
+        val.bold = True
+    _muted(doc, h.tool).paragraph_format.space_before = Pt(6)
 
     # 2. Conclusion
     doc.add_heading("Conclusion", level=1)
     doc.add_heading(f"Issues Detected ({len(ctx.top_issues)})", level=2)
     if ctx.top_issues:
         for line in ctx.top_issues:
-            p = doc.add_paragraph(style="List Bullet")
-            p.add_run("▲ ").font.color.rgb = _RED
-            p.add_run(line)
+            doc.add_paragraph(line, style="List Number")
     else:
         doc.add_paragraph("No issues detected.")
     doc.add_heading(f"Passed Audits ({counts['pass']})", level=2)
@@ -322,7 +429,7 @@ def build_docx(ctx: ReportContext) -> DocumentType:
     else:
         doc.add_paragraph(
             "No steps were marked in this run"
-            + (" (BrowserStack does not record steps)" if r.source else "")
+            + (" (the imported report has no steps)" if r.source else "")
             + ". Mark steps with “ios-perf step <name>” to get per-step results."
         )
 
@@ -353,7 +460,7 @@ def build_docx(ctx: ReportContext) -> DocumentType:
             doc,
             "Launch time was not captured in this run, so it is reported as not measured, "
             "not as 0 or a pass."
-            + (" (BrowserStack's report shows 0 / “<1 s” for it.)" if r.source else ""),
+            + (" (The imported report shows 0 / “<1 s” for it.)" if r.source else ""),
         )
     for key in ("frames", "memory", "cpu", "devmem", "temp", "battery"):
         _section(doc, key, heads, audit)

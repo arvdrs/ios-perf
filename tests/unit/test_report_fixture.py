@@ -107,7 +107,7 @@ def test_summary_docx(built: ReportContext) -> None:
     assert "Cold start p50: Not measured" in text
     assert "App launch time: not measured." in text
     assert "FPS (active seconds): 37.9" in text and "FPS (all seconds): 23.7" in text
-    assert "Installed app size: ▲ 219.43 MB (above the error level, 150 MB)" in text
+    assert "Installed app size: ● 219.43 MB (above the error level, 150 MB)" in text
     assert "Avg occupied memory: 4.04 GB" in text
     cells = [c.text for t in d.tables for row in t.rows for c in row.cells]
     assert "?" not in "".join(c for c in cells if "/" in c)  # request URLs: no query strings

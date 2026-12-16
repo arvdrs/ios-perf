@@ -119,7 +119,7 @@ def build_headlines(ctx: ReportContext) -> dict[str, list[Headline]]:
             Headline(
                 "FPS (all seconds)",
                 fmt_num(fr.fpsAll.avg, 1),
-                "Idle seconds counted as 0 FPS, as BrowserStack does.",
+                "Idle seconds counted as 0 FPS.",
             ),
             Headline(
                 "Frozen frames",

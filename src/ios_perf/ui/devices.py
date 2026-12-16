@@ -107,6 +107,17 @@ class AppCache:
         return apps
 
 
+def fetch_icons(udid: str, bundle_ids: list[str]) -> dict[str, bytes]:
+    """PNG icons of the given apps, read from the phone in one SpringBoard session."""
+
+    async def load() -> dict[str, bytes]:
+        async with connection.open_lockdown(udid) as lockdown:
+            return await instruments.app_icons(lockdown, bundle_ids)
+
+    icons: dict[str, bytes] = _run(load())
+    return icons
+
+
 def run_doctor(udid: str | None, cwd: Path) -> dict[str, Any]:
     """`ios-perf doctor --json` in a child process (it opens and closes its own tunnel)."""
     cmd = [sys.executable, "-m", "ios_perf", "doctor", "--json"]

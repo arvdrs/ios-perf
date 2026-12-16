@@ -203,7 +203,7 @@ def build(ctx: ReportContext) -> None:
             f"The screen was active for {fr.activeSeconds:,} s and idle for {fr.idleSeconds:,} s. "
             f"While active it rendered {fmt_num(fr.fpsActive.avg, 1)} FPS on average "
             f"(p10 {fmt_num(fr.fpsActive.p10, 0)}); counting idle seconds as 0 gives "
-            f"{fmt_num(fr.fpsAll.avg, 1)} FPS (BrowserStack's method)."
+            f"{fmt_num(fr.fpsAll.avg, 1)} FPS."
         )
     if fr.frozenFrames is not None and fr.dragSeconds:
         b.append(

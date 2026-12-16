@@ -34,6 +34,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 from ios_perf import __version__
 from ios_perf.session.control import state_dir
+from ios_perf.ui.icons import IconStore, valid_bundle_id
 from ios_perf.ui.runner import Runner, RunnerError, StartRequest
 from ios_perf.ui.runs import compare_runs, list_runs
 
@@ -90,6 +91,7 @@ class UiApp:
         self._apps: Any = None
         self._doctor_lock = threading.Lock()
         self._proxy_hint: tuple[float, dict[str, Any]] | None = None
+        self.icons = IconStore()
 
     # -- device calls (lazy: importing the device adapter loads pymobiledevice3) ---------------
 
@@ -114,6 +116,7 @@ class UiApp:
         if self._apps is None:
             self._apps = AppCache()
         apps: list[dict[str, Any]] = self._apps.apps(udid, refresh)
+        self.icons.prefetch(udid, [a["bundleId"] for a in apps])
         return apps
 
     def doctor(self, udid: str | None) -> dict[str, Any]:
@@ -196,10 +199,11 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", kind)
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
+        headers = dict(headers or {})
+        self.send_header("Cache-Control", headers.pop("Cache-Control", "no-store"))
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
-        for k, v in (headers or {}).items():
+        for k, v in headers.items():
             self.send_header(k, v)
         self.end_headers()
         if self.command != "HEAD":
@@ -352,6 +356,18 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(HTTPStatus.OK, {"journeys": app.journeys()})
             elif path == "/api/runs":
                 self._json(HTTPStatus.OK, {"runs": list_runs(app.results_dir)})
+            elif path == "/api/icon":
+                bundle = (query.get("bundle") or [""])[0]
+                phone = (query.get("udid") or [""])[0] or None
+                if not valid_bundle_id(bundle):
+                    raise ValueError("give ?bundle=<bundle id>")
+                png = app.icons.get(bundle, phone)
+                if png is None:
+                    self._send(HTTPStatus.NOT_FOUND, b"", "image/png")
+                else:
+                    # an hour in this browser; the file on disk is the real cache
+                    cache = {"Cache-Control": "private, max-age=3600"}
+                    self._send(HTTPStatus.OK, png, "image/png", cache)
             elif path == "/api/session/frame":
                 png = app.runner.frame()
                 if png is None:

@@ -17,6 +17,7 @@ import pytest
 from ios_perf import events
 from ios_perf.session import control
 from ios_perf.ui import runner as runner_mod
+from ios_perf.ui.icons import IconStore, valid_bundle_id
 from ios_perf.ui.models import model_name
 from ios_perf.ui.runner import Runner, RunnerError, Session, StartRequest, apply_event, run_command
 from ios_perf.ui.runs import list_runs, resolve_run, run_summary
@@ -320,6 +321,9 @@ def server(tmp_path: Path) -> Any:
         UiOptions(port=0, open_browser=False, results_dir=results, journeys_dir=tmp_path),
         token=TOKEN,
     )
+    app.icons = IconStore(tmp_path / "icons")
+    (tmp_path / "icons").mkdir()
+    (tmp_path / "icons" / "com.example.app.png").write_bytes(PNG)
     srv = make_server(app)
     thread = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.05})
     thread.start()
@@ -474,3 +478,60 @@ def test_control_frame_needs_the_token(tmp_path: Path) -> None:
         return 200
 
     assert asyncio.run(scenario()) == 401
+
+
+# --------------------------------------------------------------------------- app icons
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"\0" * 16
+
+
+def test_icon_store_fetches_once_per_phone_and_remembers_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[list[str]] = []
+
+    def fake_fetch(udid: str, bundle_ids: list[str]) -> dict[str, bytes]:
+        calls.append(list(bundle_ids))
+        return {b: PNG for b in bundle_ids if b != "com.example.noicon"}
+
+    monkeypatch.setattr("ios_perf.ui.devices.fetch_icons", fake_fetch)
+    store = IconStore(tmp_path / "icons")
+    store.prefetch("U", ["com.example.a", "com.example.noicon", "../evil"])
+    assert store.get("com.example.a", "U") == PNG
+    assert calls == [["com.example.a", "com.example.noicon"]]  # the bad ID never reached the phone
+    assert store.get("com.example.noicon", "U") is None
+    store.prefetch("U", ["com.example.a", "com.example.noicon"])  # cached / known missing
+    assert len(calls) == 1
+    assert store.get("com.example.b", "U") == PNG  # not prefetched: fetched on request
+    assert calls[-1] == ["com.example.b"]
+
+
+def test_icon_store_survives_a_failing_phone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(udid: str, bundle_ids: list[str]) -> dict[str, bytes]:
+        raise RuntimeError("unplugged")
+
+    monkeypatch.setattr("ios_perf.ui.devices.fetch_icons", broken)
+    store = IconStore(tmp_path / "icons")
+    assert store.get("com.example.a", "U") is None
+    assert store.get("com.example.a") is None  # no phone: the disk cache only
+
+
+@pytest.mark.parametrize("bad", ["../x", "a/b", "", ".hidden", "a..b", "x" * 300])
+def test_icon_store_refuses_bad_bundle_ids(bad: str) -> None:
+    assert not valid_bundle_id(bad)
+    with pytest.raises(ValueError):
+        IconStore(Path("/nonexistent")).path(bad)
+
+
+def test_server_serves_cached_icons(server: Any) -> None:
+    status, headers, body = _http(server, "GET", "/api/icon?bundle=com.example.app")
+    assert status == 200 and body == PNG and headers["content-type"] == "image/png"
+    assert headers["cache-control"] == "private, max-age=3600"
+    status, headers, _ = _http(server, "GET", "/api/icon?bundle=com.example.other")
+    assert status == 404 and headers["cache-control"] == "no-store"
+    status, _, _ = _http(server, "GET", "/api/icon?bundle=../../etc/passwd")
+    assert status == 400
+    status, _, _ = _http(server, "GET", "/api/icon?bundle=com.example.app", cookie=False)
+    assert status == 401
