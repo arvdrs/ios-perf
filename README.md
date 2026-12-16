@@ -11,7 +11,7 @@ M3 `doctor` and M4 collectors (`ios-perf run`) work on macOS against a real iPho
 a 5-minute manual session passed (max gap 1 s). M5 steps
 (`ios-perf step` / `ios-perf stop`, journeys), M6 launch timing and M7 artifacts (device log,
 video, crash reports, HAR) work. M8: doctor, device tests and a full run work on Ubuntu without
-sudo (`install/install_linux.sh`; see `docs/linux_notes.md`); HAR on Linux is not yet tried.
+sudo (`install/install_linux.sh`; see `docs/linux_notes.md`); HAR on Linux is not yet tried. Next Linux checks: `docs/linux_validation_plan.md`.
 
 ## Development
 
