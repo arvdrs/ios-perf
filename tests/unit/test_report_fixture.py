@@ -40,7 +40,7 @@ def test_audits(built: ReportContext) -> None:
 def test_report_is_self_contained(html: str) -> None:
     assert "Chart.js v4.6.3" in html
     assert not re.search(r"<script[^>]+src=", html)
-    assert not re.search(r"<link[^>]+href=", html)
+    assert not re.search(r"<link[^>]+href=\"(?!data:)", html)  # only inline (data:) icons
     # Nothing is loaded from the network: no remote src/href on any element.
     assert not re.search(r"""(src|href)=["']https?://""", html)
     # The 7 MB video is stored inside the report, so it plays wherever the file is opened.

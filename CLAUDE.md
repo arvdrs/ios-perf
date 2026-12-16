@@ -458,6 +458,8 @@ cover: app and version, a verdict (Needs attention / Review the warnings / All m
 passed) with the failed / warning / passed / not measured counts, and the test facts. Charts: the
 teal-led series palette, a soft area under single-series lines, monotone smoothing (never past the
 measured values), dashed step lines whose labels are skipped where they would overlap.
+Logo (placeholder until a final icon, 2026-12-16): a white gauge on a dark slate (`#0f172a`)
+rounded square, `ui/static/logo.svg`, inlined in the report's top bar and tab icon; never a third-party mark.
 Sections, in order (ids in brackets):
 1. Header [header]: the cover: app, version, bundle ID, verdict and audit counts, device, iOS, date, duration, test name, mode
 2. Conclusion [conclusion]: Issues Detected (top issues in plain language), Passed Audits, Not Measured, summary
