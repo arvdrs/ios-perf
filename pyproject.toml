@@ -75,6 +75,8 @@ files = [
   "src/ios_perf/device",
   "src/ios_perf/collectors",
   "src/ios_perf/session",
+  "src/ios_perf/ui",
+  "src/ios_perf/events.py",
 ]
 strict = true
 

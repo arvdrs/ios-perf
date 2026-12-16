@@ -236,8 +236,13 @@ def run_cmd(
     report: Annotated[
         bool, typer.Option("--report/--no-report", help="Build report.html and summary.docx.")
     ] = True,
+    emit_events: Annotated[
+        bool,
+        typer.Option("--events", hidden=True, help="JSON progress lines on stdout (for the UI)."),
+    ] = False,
 ) -> None:
     """Record a manual session. Mark steps here or with `ios-perf step`; stop with Ctrl+C."""
+    from ios_perf import events
     from ios_perf.device.types import DeviceError
     from ios_perf.session.artifacts import ArtifactOptions
     from ios_perf.session.capture import CaptureError
@@ -246,18 +251,25 @@ def run_cmd(
 
     if not log.isEnabledFor(logging.DEBUG):
         logging.getLogger("pymobiledevice3").setLevel(logging.WARNING)
+    if emit_events:
+        events.enable()
+
+    def fail(message: str) -> None:
+        log.error("%s", message)
+        events.emit("error", message=message)
+
     try:
         cfg = load_config(config)
         plan = load_journey(journey) if journey else None
     except (ConfigError, StepError) as exc:
-        log.error("%s", exc)
+        fail(str(exc))
         raise typer.Exit(code=1) from exc
     bundle = app_id or (plan.app if plan else None)
     if not bundle:
-        log.error("give the app with --app or `app:` in the journey file")
+        fail("give the app with --app or `app:` in the journey file")
         raise typer.Exit(code=1)
     if plan and plan.app and app_id and plan.app != app_id:
-        log.error("--app %s does not match the journey's app %s", app_id, plan.app)
+        fail(f"--app {app_id} does not match the journey's app {plan.app}")
         raise typer.Exit(code=1)
     options = RunOptions(
         bundle_id=bundle,
@@ -276,17 +288,59 @@ def run_cmd(
         memory_window_s=cfg.memory_growth_window_s,
         thresholds=cfg.thresholds,
         reports=report,
-        stdin=interactive_stdin(),
+        stdin=None if emit_events else interactive_stdin(),
     )
     try:
         folder = run(options)
     except (CaptureError, DeviceError) as exc:
-        log.error("run failed: %s", exc)
+        fail(f"run failed: {exc}")
         raise typer.Exit(code=1) from exc
     except KeyboardInterrupt:
-        log.error("forced stop: partial timeseries.csv may be in the results folder")
+        fail("forced stop: partial timeseries.csv may be in the results folder")
         raise typer.Exit(code=130) from None
+    except Exception as exc:
+        fail(f"run failed: {type(exc).__name__}: {exc}")
+        raise
     log.info("result package written to %s", folder)
+
+
+@app.command("ui")
+def ui_cmd(
+    port: Annotated[
+        int, typer.Option("--port", "-p", min=0, max=65535, help="Port on 127.0.0.1 (0: any).")
+    ] = 8765,
+    browser: Annotated[
+        bool, typer.Option("--browser/--no-browser", help="Open the UI in the web browser.")
+    ] = True,
+    config: Annotated[
+        Path | None, typer.Option("--config", "-c", exists=True, help="YAML config file.")
+    ] = None,
+    journeys: Annotated[
+        Path, typer.Option("--journeys", help="Folder with journey YAML files.")
+    ] = Path("journeys"),
+) -> None:
+    """Open the local web UI: pick the iPhone and app, record, mark steps, stop, compare runs."""
+    from ios_perf.ui.server import UiOptions, serve
+
+    if not log.isEnabledFor(logging.DEBUG):
+        logging.getLogger("pymobiledevice3").setLevel(logging.WARNING)
+    try:
+        cfg = load_config(config)
+    except ConfigError as exc:
+        log.error("%s", exc)
+        raise typer.Exit(code=1) from exc
+    options = UiOptions(
+        port=port,
+        open_browser=browser,
+        results_dir=cfg.results_dir,
+        journeys_dir=journeys,
+        config=config,
+    )
+    try:
+        serve(options)
+    except OSError as exc:
+        log.error("cannot start the UI on 127.0.0.1:%d: %s (try --port 0)", port, exc)
+        raise typer.Exit(code=1) from exc
 
 
 @app.command("step")

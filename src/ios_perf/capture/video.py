@@ -34,6 +34,13 @@ CAPTURE_LATENCY_S = 0.05
 #: Frames from parallel channels can finish out of order; hold them this long to sort them.
 REORDER_HOLD_S = 1.5
 FFMPEG_STOP_TIMEOUT_S = 30
+#: A screenshot takes ~0.8 s; no answer for this long means the iPhone's screenshot service is
+#: stuck (seen on iOS 27.2.1, 2026-12-16: every request hung until the phone was restarted).
+SHOT_TIMEOUT_S = 15.0
+STALLED_MESSAGE = (
+    "the iPhone stopped returning screenshots (no answer in {s:.0f} s), so there is no video; "
+    "restart the iPhone (power off and on) to fix it"
+)
 
 Shot = Callable[[], Awaitable[bytes]]
 
@@ -88,6 +95,7 @@ class VideoStats:
     first_t: float | None = None  # monotonic capture time of the first frame
     last_t: float | None = None
     error: str | None = None
+    stalled: bool = False  # a screenshot request got no answer in SHOT_TIMEOUT_S
 
     @property
     def capture_fps(self) -> float | None:
@@ -142,7 +150,9 @@ class VideoCapture:
         out_dir: Path,
         ffmpeg: str,
         clock: Callable[[], float] = time.monotonic,
+        shot_timeout_s: float = SHOT_TIMEOUT_S,
     ) -> None:
+        self.shot_timeout_s = shot_timeout_s
         self.path = out_dir / VIDEO_FILE
         self.channels = 0
         self.ffmpeg = ffmpeg
@@ -154,6 +164,9 @@ class VideoCapture:
         self._seq = 0
         self._last_written_t = -math.inf
         self._lock = asyncio.Lock()
+        #: Newest screenshot (PNG) and its capture time, for the UI's live view.
+        self.latest: bytes | None = None
+        self.latest_t: float | None = None
 
     async def run(self, shots: Sequence[Shot]) -> None:
         self.channels = len(shots)
@@ -176,7 +189,15 @@ class VideoCapture:
         await asyncio.sleep(0.4 * index)
         while True:
             t = self.clock() + CAPTURE_LATENCY_S
-            frame = await shot()
+            try:
+                frame = await asyncio.wait_for(shot(), self.shot_timeout_s)
+            except TimeoutError:
+                # A stuck channel never answers again; stop asking on it (other channels go on).
+                self.stats.stalled = True
+                log.warning(STALLED_MESSAGE.format(s=self.shot_timeout_s))
+                return
+            if self.latest_t is None or t > self.latest_t:
+                self.latest, self.latest_t = frame, t
             await self._arrived(t, frame)
 
     async def _arrived(self, t: float, frame: bytes) -> None:
@@ -230,6 +251,16 @@ class VideoCapture:
         except TimeoutError:
             proc.kill()
             self.stats.error = "ffmpeg did not finish in time"
+        if self.stats.frames == 0:
+            # ffmpeg can only complain that the video is empty; say why it is.
+            with contextlib.suppress(OSError):
+                self.path.unlink()
+            self.stats.error = (
+                STALLED_MESSAGE.format(s=self.shot_timeout_s)
+                if self.stats.stalled
+                else "the iPhone returned no screenshots, so there is no video"
+            )
+            return
         if proc.returncode not in (0, None) and self.stats.error is None:
             err = b""
             if proc.stderr is not None:
@@ -248,5 +279,15 @@ class VideoCapture:
             "captureFps": s.capture_fps,
             "offsetS": None if s.first_t is None else round(s.first_t - run_start, 3),
             "channels": self.channels,
+            "stalled": s.stalled,
             "error": s.error,
+        }
+
+    def live(self) -> dict[str, Any]:
+        """Progress while recording (for `run --events`)."""
+        since = None if self.latest_t is None else round(max(0.0, self.clock() - self.latest_t), 1)
+        return {
+            "frames": self.stats.frames + len(self._heap),
+            "lastFrameAgoS": since,
+            "stalled": self.stats.stalled,
         }

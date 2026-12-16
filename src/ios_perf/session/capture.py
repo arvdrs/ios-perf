@@ -20,6 +20,7 @@ from typing import Any
 
 import pandas as pd
 
+from ios_perf import events
 from ios_perf.analysis.binning import Record, bin_records
 from ios_perf.app.launch import (
     DEFAULT_BACKGROUND_APP,
@@ -232,6 +233,17 @@ async def record(
     udid = await select_device(options.udid)
     state, app = await _with_timeout(_prepare(udid, options.bundle_id), "device setup")
     ios = state.ios_version
+    events.emit(
+        "device",
+        udid=state.udid,
+        name=state.name,
+        model=state.product_type,
+        iosVersion=ios,
+        bundleId=app.bundle_id,
+        app=app.name,
+        version=app.version,
+        build=app.build,
+    )
 
     async with (
         connection.developer_provider(udid, ios) as provider,
@@ -239,6 +251,7 @@ async def record(
     ):
         launch_results: LaunchResults | None = None
         if options.launches > 0:
+            events.emit("phase", phase="launch_timing", count=options.launches)
             log.info(
                 "timing %d cold + %d warm launches of %s (the tool closes and reopens it; "
                 "leave the phone alone until recording starts)",
@@ -257,6 +270,7 @@ async def record(
                 )
             except DeviceError as exc:
                 log.error("launch timing failed: %s (recording continues without it)", exc)
+        events.emit("phase", phase="starting")
         pid = await _with_timeout(instruments.pid_for_bundle(dvt_conn, app.bundle_id), "app lookup")
         launched = options.launches > 0
         if pid is None:

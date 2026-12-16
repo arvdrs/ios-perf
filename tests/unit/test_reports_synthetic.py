@@ -143,7 +143,7 @@ def test_theme_toggle(tmp_path: Path) -> None:
     assert 'id="theme-toggle"' in html
     # dark colours for an explicit pick and for a dark system without a light pick
     assert ':root[data-theme="dark"]' in html
-    assert ':root:not([data-theme="light"])' in html
+    assert "prefers-color-scheme" not in html  # light unless the viewer picks dark
     assert "ios-perf-theme" in html
     assert "{{" not in html and "{%" not in html
 

@@ -16,11 +16,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from ios_perf import events
 from ios_perf.capture.crashlogs import CRASHLOGS_DIR, new_app_reports
 from ios_perf.capture.har_proxy import (
     DEFAULT_PORT,
     HarProxy,
     ProxyLog,
+    local_name,
     mitmdump_path,
     no_requests_hint,
 )
@@ -32,6 +34,8 @@ from ios_perf.device.types import DeviceError
 log = logging.getLogger(__name__)
 
 STOP_STEP_TIMEOUT_S = 60
+#: How often `run --events` reports live capture progress (video frames, proxy connections).
+LIVE_EVENT_S = 3.0
 
 
 @dataclass(frozen=True)
@@ -95,6 +99,30 @@ class ArtifactCapture:
             else:
                 self.video = VideoCapture(self.out_dir, ffmpeg)
                 self.tasks.append(asyncio.create_task(self._run_video(dvt_conn), name="video"))
+        if events.enabled() and (self.video is not None or self.har is not None):
+            self.tasks.append(asyncio.create_task(self._report_live(), name="live"))
+
+    def live(self) -> dict[str, Any]:
+        """Capture progress so far: video frames, proxy connections (no URLs)."""
+        out: dict[str, Any] = {"t": round(time.monotonic() - self.start_mono, 1)}
+        if self.video is not None:
+            out["video"] = self.video.live()
+        if self.har is not None:
+            seen = self.har.live()
+            out["proxy"] = {
+                "connections": seen.connections,
+                "clients": list(seen.clients),
+                "untrustedHosts": list(seen.untrusted_hosts[:5]),
+            }
+        return out
+
+    async def _report_live(self) -> None:
+        while True:
+            await asyncio.sleep(LIVE_EVENT_S)
+            try:
+                events.emit("capture", **self.live())
+            except Exception:  # progress reports must never end the recording
+                log.debug("live capture report failed", exc_info=True)
 
     async def _start_har(self) -> None:
         mitmdump = mitmdump_path()
@@ -111,13 +139,15 @@ class ArtifactCapture:
             return
         self.har = proxy
         addr, port = proxy.stats.address, proxy.stats.port
+        events.emit("proxy", address=addr, port=port, name=local_name())
+        name = local_name()
         log.info(
             "HAR proxy listening on %s:%d. On the iPhone: Settings > Wi-Fi > (i) > Configure Proxy "
             "> Manual, server %s, port %d; first time only, open http://mitm.it in Safari, install "
             "the profile and trust it (Settings > General > About > Certificate Trust Settings).",
             addr,
             port,
-            addr,
+            f"{name} (or {addr})" if name else addr,
             port,
         )
 

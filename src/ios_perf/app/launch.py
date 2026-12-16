@@ -34,6 +34,7 @@ from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from typing import Any, Protocol
 
+from ios_perf import events
 from ios_perf.analysis.aggregate import percentile
 from ios_perf.device import instruments
 from ios_perf.device.types import DeviceError, ErrorKind, LaunchSignpost
@@ -293,6 +294,14 @@ async def time_launches(
                     except DeviceError as exc:
                         sample = LaunchSample(kind, i, None, None, str(exc))
                     results.samples.append(sample)
+                    events.emit(
+                        "launch",
+                        kind=str(kind),
+                        index=i,
+                        count=count,
+                        ms=None if sample.ms is None else round(sample.ms, 1),
+                        error=sample.error,
+                    )
                     shown = f"{sample.ms:.0f} ms" if sample.ms is not None else sample.error
                     log.info("%s launch %d/%d: %s", kind, i, count, shown)
         finally:

@@ -31,7 +31,9 @@ STATE = LockdownState(
     trusted=True,
     developer_mode=True,
 )
-SERVICES = DeveloperServices(processes=740, cpu_count=6, tunnel=True, connect_s=1.1)
+SERVICES = DeveloperServices(
+    processes=740, cpu_count=6, tunnel=True, connect_s=1.1, screenshot_s=0.9
+)
 BATTERY = BatteryState(
     level_pct=80,
     charging=False,
@@ -124,6 +126,7 @@ ALL_KEYS = [
     "tunnel",
     "developer_services",
     "ddi",
+    "screenshots",
     "charging",
     "battery",
     "tool_ffmpeg",
@@ -296,6 +299,26 @@ def test_image_list_failure_is_only_a_warning_when_services_work() -> None:
     assert report.ok
 
 
+def test_stuck_screenshots_warn_with_restart_fix() -> None:
+    stuck = DeveloperServices(
+        processes=740,
+        cpu_count=6,
+        tunnel=True,
+        connect_s=1.1,
+        screenshot_error="no screenshot from the iPhone in 10 s",
+    )
+    report = run(FakeProbe(services=stuck))
+    c = check(report, "screenshots")
+    assert c.status is Status.WARN and "video" in c.detail
+    assert c.fix is not None and "Restart the iPhone" in c.fix
+    assert report.ok  # video is optional: a warning, not a failure
+
+
+def test_screenshots_skipped_when_services_fail() -> None:
+    report = run(FakeProbe(services=DeviceError(ErrorKind.TUNNEL, "no tunnel")))
+    assert status(report)["screenshots"] is Status.SKIP
+
+
 def test_charging_warns_not_fails() -> None:
     report = run(FakeProbe(battery_state=replace(BATTERY, charging=True, external_power=True)))
     assert status(report)["charging"] is Status.WARN
@@ -355,7 +378,7 @@ def test_render_text_and_json() -> None:
     assert text.endswith("Ready for a run.")
     data = report.to_dict()
     assert data["ok"] is True
-    assert data["counts"] == {"PASS": 9, "WARN": 3, "FAIL": 0, "SKIP": 0}
+    assert data["counts"] == {"PASS": 10, "WARN": 3, "FAIL": 0, "SKIP": 0}
     assert data["checks"][0]["status"] == "PASS"
     failing = run(FakeProbe(devices=[]))
     assert render_text(failing).endswith("Not ready: fix the FAIL items above.")
