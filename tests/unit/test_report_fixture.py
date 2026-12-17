@@ -49,13 +49,19 @@ def test_report_is_self_contained(html: str) -> None:
 
 
 def test_sections_in_order(html: str) -> None:
-    # BrowserStack's order (audits, app size and launch, metric charts, network log,
-    # diagnostic logs), with our limits table and steps after the audits.
-    ids = ["header", "conclusion", "limits", "steps", "launch", "charts", "network",
+    # Decided 2026-12-17: the measurements first (app size and launch, metric charts, network
+    # log), then the summary, limits and steps, then the diagnostic logs. Test conditions and
+    # definitions are a window opened from the top bar, after the page.
+    ids = ["header", "launch", "charts", "network", "conclusion", "limits", "steps",
            "diagnostics", "conditions"]  # fmt: skip
     positions = [html.index(f'id="{i}"') for i in ids]
     assert positions == sorted(positions)
     assert 'id="comparison"' not in html
+    nav = html[html.index('<nav aria-label="Sections">') : html.index("</nav>")]
+    hrefs = re.findall(r'href="#([a-z]+)"', nav)
+    assert hrefs == ["launch", "charts", "network", "conclusion", "limits", "steps", "diagnostics"]
+    assert '<dialog id="conditions"' in html and 'id="conditions-open"' in html
+    assert html.index('<dialog id="conditions"') > html.index("</main>")
 
 
 def test_launch_not_measured(html: str) -> None:
@@ -97,8 +103,8 @@ def test_summary_docx(built: ReportContext) -> None:
     assert text.startswith("Performance Summary")
     # The report's sections, in the report's order.
     headings = [p.text for p in d.paragraphs if p.style.name == "Heading 1"]
-    assert headings == ["Conclusion", "Results Against Limits", "Steps", "Test Results",
-                        "Network Logs", "Diagnostic Logs", "Test Conditions"]  # fmt: skip
+    assert headings == ["Test Results", "Network Logs", "Conclusion", "Results Against Limits",
+                        "Steps", "Diagnostic Logs", "Test Conditions"]  # fmt: skip
     for sub in ("Issues Detected (5)", "Passed Audits (6)", "Not Measured (3)", "Summary",
                 "How the test behaved", "UI Rendering Performance", "Battery & Power Usage",
                 "Network Data Usage", "Slowest 10 requests", "Failed requests (15)",

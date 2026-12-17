@@ -456,8 +456,8 @@ Chart.js **4.6.3** is vendored at `src/ios_perf/reports/vendor/` (MIT, npm integ
 README) and inlined; never load it from a CDN. `report.html` and `summary.docx` both render from
 `reports/context.py` + `reports/narrative.py` + `reports/headlines.py` (every section's headline
 numbers), so their numbers and wording agree. **Decided 2026-12-15:** `summary.docx` follows the
-report's sections in the same order (sections 1–4, 6–10 below; metric sections under "Test Results"),
-without the charts and video; its request and error tables keep the top 10 (failed requests: 20).
+report's sections in the same order (metric sections under "Test Results"; Test Conditions as its
+last section), without the charts and video; its request and error tables keep the top 10 (failed requests: 20).
 URLs are shown without query strings (they can carry tokens). Memory growth ≥ 50 % is listed as a
 top issue (`narrative.MEMORY_GROWTH_ISSUE_PCT`).
 Layout (decided 2026-12-15): follows the BrowserStack report the team uses: a top bar, the run's
@@ -477,20 +477,22 @@ teal-led series palette, a soft area under single-series lines, monotone smoothi
 measured values), dashed step lines whose labels are skipped where they would overlap.
 Logo (placeholder until a final icon, 2026-12-16): a white gauge on a dark slate (`#0f172a`)
 rounded square, `ui/static/logo.svg`, inlined in the report's top bar and tab icon; never a third-party mark.
-Sections, in order (ids in brackets):
+Sections, in order (ids in brackets). **Decided 2026-12-17:** the measurements come first, then the
+summary and findings, then the diagnostic logs; test conditions and definitions are a window.
 1. Header [header]: the cover: app, version, bundle ID, verdict and audit counts, device, iOS, date, duration, test name, mode
-2. Conclusion [conclusion]: Issues Detected (top issues in plain language), Passed Audits, Not Measured, summary
-3. Results against limits [limits] (threshold table with status colours)
-4. Per-step table [steps]: duration, CPU p90, memory peak, FPS (active), slow frames, frozen/hangs, network, energy, requests, load time
-5. App size and App launch [launch]: headline numbers, cold/warm samples, p50/p90
-6. Metric sections [charts], each with headline numbers (coloured by threshold status, ⓘ = definition)
+2. App size and App launch [launch]: headline numbers, cold/warm samples, p50/p90
+3. Metric sections [charts], each with headline numbers (coloured by threshold status, ⓘ = definition)
    and its chart with step markers: UI rendering (FPS + slow frames/s), memory, CPU, device memory,
    temperature, battery & power (battery mAh + energy impact), disk, network data
-7. Network logs [network]: totals, searchable / sortable / paged request list (errors only, type filter,
+4. Network logs [network]: totals, searchable / sortable / paged request list (errors only, type filter,
    raw HAR download), busiest hosts
-8. Diagnostic logs [diagnostics]: app errors from syslog (deduplicated), crash reports, log downloads
-9. Test conditions and metric definitions [conditions]
-10. (When a baseline is given) comparison table with deltas [comparison]
+5. Summary [conclusion]: Issues Detected (top issues in plain language), Passed Audits, Not Measured, findings
+6. Results against limits [limits] (threshold table with status colours)
+7. Per-step table [steps]: duration, CPU p90, memory peak, FPS (active), slow frames, frozen/hangs, network, energy, requests, load time
+8. (When a baseline is given) comparison table with deltas [comparison]
+9. Diagnostic logs [diagnostics]: app errors from syslog (deduplicated), crash reports, log downloads
+- Test conditions and metric definitions [conditions]: not a section but a window (`<dialog>`) opened
+  by the "Test conditions" button in the top bar (or a `#conditions` link); printed as the last page.
 
 Must open offline in any browser. Must render the BrowserStack fixture via the importer
 (this is the first acceptance test of the report).

@@ -118,6 +118,24 @@ p { margin: 0 0 8px; }
   font-size: 14px; color: var(--ink-2); background: transparent; border: 1px solid var(--ring); border-radius: 8px; cursor: pointer; }
 .theme-toggle:hover { color: var(--ink); background: var(--pill); }
 
+.conditions-open { flex: none; font: inherit; font-size: 13px; color: var(--ink-2); background: transparent;
+  border: 1px solid var(--ring); border-radius: 8px; padding: 0 12px; height: 32px; cursor: pointer; white-space: nowrap; }
+.conditions-open:hover { color: var(--ink); background: var(--pill); }
+.topbar nav + .conditions-open { margin-left: 8px; }
+
+/* Test conditions window */
+dialog.sheet { width: min(880px, calc(100vw - 48px)); max-height: calc(100vh - 96px); padding: 0; color: var(--ink);
+  background: var(--surface); border: 1px solid var(--ring); border-radius: 12px; overflow: hidden; }
+dialog.sheet[open] { display: flex; flex-direction: column; }
+dialog.sheet::backdrop { background: rgba(15, 23, 42, 0.45); }
+.sheet-head { display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  padding: 16px 24px; border-bottom: 1px solid var(--ring); }
+.sheet-head h2 { margin: 0; font-size: 16px; font-weight: 650; }
+.sheet-close { width: 32px; height: 32px; font: inherit; font-size: 14px; color: var(--ink-2); background: transparent;
+  border: 1px solid var(--ring); border-radius: 8px; cursor: pointer; }
+.sheet-close:hover { color: var(--ink); background: var(--pill); }
+.sheet-body { padding: 24px; overflow: auto; }
+
 /* Page layout: video on the left, report on the right, player along the bottom */
 .layout { display: grid; grid-template-columns: 272px minmax(0, 1fr); gap: 32px; padding: 32px 24px 112px;
   max-width: 1440px; margin: 0 auto; }
@@ -325,12 +343,17 @@ dl.kv > :nth-last-child(-n+2) { border-bottom: 0; }
   .row, .split, .overview { grid-template-columns: 1fr; }
   dl.defs, dl.kv { grid-template-columns: 1fr; }
   .topbar nav { display: none; }
+  .topbar nav + .conditions-open { margin-left: auto; }
   .verdict { grid-template-columns: 1fr; }
 }
 @media print {
   @page { margin: 16mm; }
   body { background: #fff; }
-  .player, .side, .theme-toggle, .toolbar, .pager, .topbar nav { display: none !important; }
+  .player, .side, .theme-toggle, .toolbar, .pager, .topbar nav, .conditions-open, .sheet-close { display: none !important; }
+  /* On paper the conditions window prints as the last section. */
+  dialog.sheet { display: block !important; position: static; width: auto; max-height: none; margin: 32px 0 0;
+    border: 0; overflow: visible; }
+  .sheet-head, .sheet-body { padding: 0 0 12px; border: 0; }
   .topbar { position: static; backdrop-filter: none; }
   .layout { display: block; padding: 16px 0 0; }
   .card { break-inside: avoid; }
@@ -351,10 +374,12 @@ try { var t = localStorage.getItem("ios-perf-theme"); if (t === "light" || t ===
     <b>ios-perf</b><i class="sep" aria-hidden="true"></i><span>Performance report</span>
   </a>
   <nav aria-label="Sections">
-    <a href="#conclusion">Summary</a><a href="#limits">Limits</a><a href="#steps">Steps</a><a href="#launch">Launch</a><a href="#charts">Metrics</a>
-    <a href="#network">Network</a><a href="#diagnostics">Diagnostics</a><a href="#conditions">Conditions</a>
+    <a href="#launch">Launch</a><a href="#charts">Metrics</a><a href="#network">Network</a>
+    <a href="#conclusion">Summary</a><a href="#limits">Limits</a><a href="#steps">Steps</a>
     {%- if ctx.comparison %}<a href="#comparison">Comparison</a>{% endif %}
+    <a href="#diagnostics">Diagnostics</a>
   </nav>
+  <button type="button" class="conditions-open" id="conditions-open" aria-haspopup="dialog">Test conditions</button>
   <button type="button" class="theme-toggle" id="theme-toggle" hidden></button>
 </header>
 
@@ -409,96 +434,7 @@ try { var t = localStorage.getItem("ios-perf-theme"); if (t === "light" || t ===
   </dl>
 </section>
 
-<!-- 2. Conclusion: issues and audits -->
-<section id="conclusion">
-  <h2 class="sec">Summary</h2>
-  <div class="card">
-    <div class="card-title">Issues Detected <span class="count {{ 'critical' if ctx.top_issues else 'good' }}">{{ ctx.top_issues | length }}</span></div>
-    {% if ctx.top_issues %}
-    <ol class="issue-list">{% for line in ctx.top_issues %}<li><span>{{ line }}</span></li>{% endfor %}</ol>
-    {% else %}
-    <div class="none-found"><span class="chip good"><i aria-hidden="true"></i>Pass</span> No issues detected.</div>
-    {% endif %}
-  </div>
-  <div class="overview">
-    <div class="card">
-      <div class="card-title">Passed Audits <span class="count good">{{ counts["pass"] }}</span></div>
-      <p class="muted small">Within the recommended iOS limits.</p>
-      <div class="pills">{% for a in ctx.audits if a.status == "pass" %}<span class="pill">{{ a.name }}</span>{% else %}<span class="muted">None.</span>{% endfor %}</div>
-    </div>
-    <div class="card">
-      <div class="card-title">Not Measured <span class="count none">{{ counts["not_measured"] }}</span></div>
-      <p class="muted small">No data in this run, so neither passed nor failed.</p>
-      <div class="pills">{% for a in ctx.audits if a.status == "not_measured" %}<span class="pill">{{ a.name }}</span>{% else %}<span class="muted">None: every check had data.</span>{% endfor %}</div>
-    </div>
-  </div>
-  <div class="card" style="margin-top:16px">
-    <div class="card-title">Findings</div>
-    <ul class="text-list">{% for line in ctx.conclusion %}<li>{{ line }}</li>{% endfor %}</ul>
-    <details>
-      <summary>How the test behaved</summary>
-      <ul class="text-list" style="margin-top:8px">{% for line in ctx.behaviour %}<li>{{ line }}</li>{% endfor %}</ul>
-    </details>
-  </div>
-</section>
-
-<!-- 3. Results against limits -->
-<section id="limits">
-  <h2 class="sec">Results Against Limits</h2>
-  <div class="card">
-    <div class="boxed"><table>
-      <thead><tr><th>Metric</th><th class="n">Value</th><th class="n">Warning</th><th class="n">Error</th><th class="n">Of warning level</th><th>Status</th></tr></thead>
-      <tbody>
-      {% for a in ctx.audits %}
-        <tr>
-          <td class="metric">{{ a.name }}<div class="muted small" style="font-weight:400">{{ (a.basis[:1] | upper) ~ a.basis[1:] if a.basis else "" }}</div></td>
-          <td class="n">{% if a.value is none %}<span class="nm">Not measured</span>{% else %}{{ a.value | num(2, a.unit) }}{% endif %}</td>
-          <td class="n">&gt; {{ a.warn | num(2, a.unit) }}</td>
-          <td class="n">&gt; {{ a.error | num(2, a.unit) }}</td>
-          <td class="n">{% if a.pct_of_limit is none %}<span class="nm">–</span>{% else %}<div class="meter"><span>{{ a.pct_of_limit | num(0) }} %</span><span class="bar" aria-hidden="true"><b class="{{ a.status }}" style="width:{{ [a.pct_of_limit, 100] | min }}%"></b></span></div>{% endif %}</td>
-          <td>{{ status(a.status) }}</td>
-        </tr>
-      {% endfor %}
-      </tbody>
-    </table></div>
-    <p class="muted small" style="margin:12px 0 0">Avg memory is judged on physFootprint ({{ rep.memory.footprintMb.avg | num(2, "MB") }}).
-    {% if rep.memory.memoryUsageMb.avg is not none %}The “Memory Used” figure (anonymous memory) for the same run is {{ rep.memory.memoryUsageMb.avg | num(2, "MB") }} average, {{ rep.memory.memoryUsageMb.max | num(2, "MB") }} peak.{% endif %}</p>
-  </div>
-</section>
-
-<!-- 4. Steps -->
-<section id="steps">
-  <h2 class="sec">Steps</h2>
-  <div class="card">
-  {% if ctx.steps %}
-    <div class="boxed scroll"><table class="dense">
-      <thead><tr><th>Step</th><th class="n">Start</th><th class="n">Duration</th><th class="n">CPU p90</th><th class="n">Memory peak</th><th class="n">FPS (active)</th><th class="n">Slow frames</th><th class="n">Frozen / hangs</th><th class="n">Down / up</th><th class="n">Energy avg</th><th class="n">Requests</th><th class="n">Load time</th></tr></thead>
-      <tbody>
-      {% for s in ctx.steps %}
-        <tr>
-          <td class="metric nowrap">{{ s.name }}</td>
-          <td class="n"><button type="button" class="seek" data-t="{{ s.startS }}">{{ s.startS | clock }}</button></td>
-          <td class="n">{% if s.durationMs is none %}<span class="nm">Not measured</span>{% else %}{{ (s.durationMs / 1000) | clock }}{% endif %}</td>
-          <td class="n">{{ s.cpuP90 | num(2, "%") | nm }}</td>
-          <td class="n">{{ s.memPeakMb | num(1, "MB") | nm }}</td>
-          <td class="n">{{ s.fpsActiveAvg | num(1) | nm }}</td>
-          <td class="n">{{ s.slowFramePct | num(2, "%") | nm }}</td>
-          <td class="n">{% if s.frozenFrames is none %}<span class="nm">Not measured</span>{% else %}{{ s.frozenFrames }} / {{ s.hangs or 0 }}{% endif %}</td>
-          <td class="n">{{ s.netRxKb | num(1) | nm }} / {{ s.netTxKb | num(1, "KB") | nm }}</td>
-          <td class="n">{{ s.energyAvg | num(0) | nm }}</td>
-          <td class="n">{{ s.requests | num(0) | nm }}</td>
-          <td class="n">{{ s.loadTimeMs | num(0, "ms") | nm }}</td>
-        </tr>
-      {% endfor %}
-      </tbody>
-    </table></div>
-  {% else %}
-    <p class="muted">No steps were marked in this run{% if r.source %} (the imported report has no steps){% endif %}. Mark steps with <code>ios-perf step &lt;name&gt;</code> to get per-step results.</p>
-  {% endif %}
-  </div>
-</section>
-
-<!-- 5. App size and launch -->
+<!-- 2. App size and launch -->
 <section id="launch">
   <div class="row top">
     <div>
@@ -530,7 +466,7 @@ try { var t = localStorage.getItem("ios-perf-theme"); if (t === "light" || t ===
   </div>
 </section>
 
-<!-- 6. Metrics over time, synced to the video -->
+<!-- 3. Metrics over time, synced to the video -->
 <section id="charts">
   <h2 class="sec">{{ titles.frames }}</h2>
   <div class="card">
@@ -631,7 +567,7 @@ try { var t = localStorage.getItem("ios-perf-theme"); if (t === "light" || t ===
   </div>
 </section>
 
-<!-- 7. Network logs -->
+<!-- 4. Network logs -->
 <section id="network">
   <h2 class="sec">{{ titles.network }}</h2>
   {% set n = ctx.network %}
@@ -671,7 +607,117 @@ try { var t = localStorage.getItem("ios-perf-theme"); if (t === "light" || t ===
   </div>
 </section>
 
-<!-- 8. Diagnostics -->
+<!-- 5. Conclusion: issues and audits -->
+<section id="conclusion">
+  <h2 class="sec">Summary</h2>
+  <div class="card">
+    <div class="card-title">Issues Detected <span class="count {{ 'critical' if ctx.top_issues else 'good' }}">{{ ctx.top_issues | length }}</span></div>
+    {% if ctx.top_issues %}
+    <ol class="issue-list">{% for line in ctx.top_issues %}<li><span>{{ line }}</span></li>{% endfor %}</ol>
+    {% else %}
+    <div class="none-found"><span class="chip good"><i aria-hidden="true"></i>Pass</span> No issues detected.</div>
+    {% endif %}
+  </div>
+  <div class="overview">
+    <div class="card">
+      <div class="card-title">Passed Audits <span class="count good">{{ counts["pass"] }}</span></div>
+      <p class="muted small">Within the recommended iOS limits.</p>
+      <div class="pills">{% for a in ctx.audits if a.status == "pass" %}<span class="pill">{{ a.name }}</span>{% else %}<span class="muted">None.</span>{% endfor %}</div>
+    </div>
+    <div class="card">
+      <div class="card-title">Not Measured <span class="count none">{{ counts["not_measured"] }}</span></div>
+      <p class="muted small">No data in this run, so neither passed nor failed.</p>
+      <div class="pills">{% for a in ctx.audits if a.status == "not_measured" %}<span class="pill">{{ a.name }}</span>{% else %}<span class="muted">None: every check had data.</span>{% endfor %}</div>
+    </div>
+  </div>
+  <div class="card" style="margin-top:16px">
+    <div class="card-title">Findings</div>
+    <ul class="text-list">{% for line in ctx.conclusion %}<li>{{ line }}</li>{% endfor %}</ul>
+    <details>
+      <summary>How the test behaved</summary>
+      <ul class="text-list" style="margin-top:8px">{% for line in ctx.behaviour %}<li>{{ line }}</li>{% endfor %}</ul>
+    </details>
+  </div>
+</section>
+
+<!-- 6. Results against limits -->
+<section id="limits">
+  <h2 class="sec">Results Against Limits</h2>
+  <div class="card">
+    <div class="boxed"><table>
+      <thead><tr><th>Metric</th><th class="n">Value</th><th class="n">Warning</th><th class="n">Error</th><th class="n">Of warning level</th><th>Status</th></tr></thead>
+      <tbody>
+      {% for a in ctx.audits %}
+        <tr>
+          <td class="metric">{{ a.name }}<div class="muted small" style="font-weight:400">{{ (a.basis[:1] | upper) ~ a.basis[1:] if a.basis else "" }}</div></td>
+          <td class="n">{% if a.value is none %}<span class="nm">Not measured</span>{% else %}{{ a.value | num(2, a.unit) }}{% endif %}</td>
+          <td class="n">&gt; {{ a.warn | num(2, a.unit) }}</td>
+          <td class="n">&gt; {{ a.error | num(2, a.unit) }}</td>
+          <td class="n">{% if a.pct_of_limit is none %}<span class="nm">–</span>{% else %}<div class="meter"><span>{{ a.pct_of_limit | num(0) }} %</span><span class="bar" aria-hidden="true"><b class="{{ a.status }}" style="width:{{ [a.pct_of_limit, 100] | min }}%"></b></span></div>{% endif %}</td>
+          <td>{{ status(a.status) }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table></div>
+    <p class="muted small" style="margin:12px 0 0">Avg memory is judged on physFootprint ({{ rep.memory.footprintMb.avg | num(2, "MB") }}).
+    {% if rep.memory.memoryUsageMb.avg is not none %}The “Memory Used” figure (anonymous memory) for the same run is {{ rep.memory.memoryUsageMb.avg | num(2, "MB") }} average, {{ rep.memory.memoryUsageMb.max | num(2, "MB") }} peak.{% endif %}</p>
+  </div>
+</section>
+
+<!-- 7. Steps -->
+<section id="steps">
+  <h2 class="sec">Steps</h2>
+  <div class="card">
+  {% if ctx.steps %}
+    <div class="boxed scroll"><table class="dense">
+      <thead><tr><th>Step</th><th class="n">Start</th><th class="n">Duration</th><th class="n">CPU p90</th><th class="n">Memory peak</th><th class="n">FPS (active)</th><th class="n">Slow frames</th><th class="n">Frozen / hangs</th><th class="n">Down / up</th><th class="n">Energy avg</th><th class="n">Requests</th><th class="n">Load time</th></tr></thead>
+      <tbody>
+      {% for s in ctx.steps %}
+        <tr>
+          <td class="metric nowrap">{{ s.name }}</td>
+          <td class="n"><button type="button" class="seek" data-t="{{ s.startS }}">{{ s.startS | clock }}</button></td>
+          <td class="n">{% if s.durationMs is none %}<span class="nm">Not measured</span>{% else %}{{ (s.durationMs / 1000) | clock }}{% endif %}</td>
+          <td class="n">{{ s.cpuP90 | num(2, "%") | nm }}</td>
+          <td class="n">{{ s.memPeakMb | num(1, "MB") | nm }}</td>
+          <td class="n">{{ s.fpsActiveAvg | num(1) | nm }}</td>
+          <td class="n">{{ s.slowFramePct | num(2, "%") | nm }}</td>
+          <td class="n">{% if s.frozenFrames is none %}<span class="nm">Not measured</span>{% else %}{{ s.frozenFrames }} / {{ s.hangs or 0 }}{% endif %}</td>
+          <td class="n">{{ s.netRxKb | num(1) | nm }} / {{ s.netTxKb | num(1, "KB") | nm }}</td>
+          <td class="n">{{ s.energyAvg | num(0) | nm }}</td>
+          <td class="n">{{ s.requests | num(0) | nm }}</td>
+          <td class="n">{{ s.loadTimeMs | num(0, "ms") | nm }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table></div>
+  {% else %}
+    <p class="muted">No steps were marked in this run{% if r.source %} (the imported report has no steps){% endif %}. Mark steps with <code>ios-perf step &lt;name&gt;</code> to get per-step results.</p>
+  {% endif %}
+  </div>
+</section>
+
+<!-- 8. Comparison -->
+{% if ctx.comparison %}
+<section id="comparison">
+  <h2 class="sec">Comparison With Baseline</h2>
+  <div class="card">
+    <p class="muted">Baseline: {{ ctx.baseline_name }}. Changes under {{ same_within }} % count as the same.</p>
+    <div class="boxed"><table>
+      <thead><tr><th>Metric</th><th class="n">Baseline</th><th class="n">This run</th><th class="n">Change</th><th class="n">Change %</th><th>Verdict</th></tr></thead>
+      <tbody>
+      {% for c in ctx.comparison %}
+        <tr><td>{{ c.name }}</td><td class="n">{{ c.baseline | num(2, c.unit) }}</td><td class="n">{{ c.run | num(2, c.unit) }}</td>
+        <td class="n">{% if c.delta is none %}–{% else %}{{ "%+.2f" | format(c.delta) }}{% endif %}</td>
+        <td class="n">{% if c.delta_pct is none %}–{% else %}{{ "%+.1f" | format(c.delta_pct) }} %{% endif %}</td>
+        <td>{{ verdict(c.verdict) }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table></div>
+  </div>
+</section>
+{% endif %}
+
+<!-- 9. Diagnostics -->
 <section id="diagnostics">
   <h2 class="sec">Diagnostic Logs</h2>
   <div class="card">
@@ -706,10 +752,20 @@ try { var t = localStorage.getItem("ios-perf-theme"); if (t === "light" || t ===
   </div>
 </section>
 
-<!-- 9. Test conditions and metric definitions -->
-<section id="conditions">
-  <h2 class="sec">Test Conditions</h2>
-  <div class="card">
+<footer class="foot">
+  <span>Generated by {{ h.tool }}. Works offline{% if video_b64 %} and carries its own video{% else %}; keep it next to {{ r.artifacts.video or "the run's artifacts" }}{% endif %}.</span>
+  <span>{{ h.app }}{% if h.version %} {{ h.version }}{% endif %} · {{ h.date or "" }}</span>
+</footer>
+</main>
+</div>
+
+<!-- Test conditions and metric definitions: a window opened from the top bar, not a section -->
+<dialog id="conditions" class="sheet" aria-labelledby="conditions-title">
+  <div class="sheet-head">
+    <h2 id="conditions-title">Test Conditions and Metric Definitions</h2>
+    <button type="button" class="sheet-close" id="conditions-close" aria-label="Close">✕</button>
+  </div>
+  <div class="sheet-body">
     <div class="row">
       <dl class="kv">
         <dt>Device</dt><dd>{{ r.device.name or "Unknown" }}{% if r.device.model %} ({{ r.device.model }}){% endif %}</dd>
@@ -730,35 +786,7 @@ try { var t = localStorage.getItem("ios-perf-theme"); if (t === "light" || t ===
     <h3>Metric definitions</h3>
     <dl class="defs">{% for term, text in ctx.definitions %}<dt>{{ term }}</dt><dd>{{ text }}</dd>{% endfor %}</dl>
   </div>
-</section>
-
-<!-- 10. Comparison -->
-{% if ctx.comparison %}
-<section id="comparison">
-  <h2 class="sec">Comparison With Baseline</h2>
-  <div class="card">
-    <p class="muted">Baseline: {{ ctx.baseline_name }}. Changes under {{ same_within }} % count as the same.</p>
-    <div class="boxed"><table>
-      <thead><tr><th>Metric</th><th class="n">Baseline</th><th class="n">This run</th><th class="n">Change</th><th class="n">Change %</th><th>Verdict</th></tr></thead>
-      <tbody>
-      {% for c in ctx.comparison %}
-        <tr><td>{{ c.name }}</td><td class="n">{{ c.baseline | num(2, c.unit) }}</td><td class="n">{{ c.run | num(2, c.unit) }}</td>
-        <td class="n">{% if c.delta is none %}–{% else %}{{ "%+.2f" | format(c.delta) }}{% endif %}</td>
-        <td class="n">{% if c.delta_pct is none %}–{% else %}{{ "%+.1f" | format(c.delta_pct) }} %{% endif %}</td>
-        <td>{{ verdict(c.verdict) }}</td></tr>
-      {% endfor %}
-      </tbody>
-    </table></div>
-  </div>
-</section>
-{% endif %}
-
-<footer class="foot">
-  <span>Generated by {{ h.tool }}. Works offline{% if video_b64 %} and carries its own video{% else %}; keep it next to {{ r.artifacts.video or "the run's artifacts" }}{% endif %}.</span>
-  <span>{{ h.app }}{% if h.version %} {{ h.version }}{% endif %} · {{ h.date or "" }}</span>
-</footer>
-</main>
-</div>
+</dialog>
 
 <div class="player" role="group" aria-label="Playback">
   <button type="button" class="play" id="play" aria-label="Play">▶</button>
@@ -1141,6 +1169,21 @@ try { var t = localStorage.getItem("ios-perf-theme"); if (t === "light" || t ===
       label(); recolor();
     });
   }
+})();
+/* Test conditions window: the top bar button, a #conditions link, Esc or a click outside closes it. */
+(function () {
+  var dlg = document.getElementById("conditions");
+  if (!dlg || typeof dlg.showModal !== "function") return;
+  function open() { if (!dlg.open) dlg.showModal(); }
+  document.getElementById("conditions-open").addEventListener("click", open);
+  document.getElementById("conditions-close").addEventListener("click", function () { dlg.close(); });
+  dlg.addEventListener("click", function (e) { if (e.target === dlg) dlg.close(); });
+  dlg.addEventListener("close", function () {
+    if (location.hash === "#conditions") history.replaceState(null, "", location.pathname + location.search);
+  });
+  function fromHash() { if (location.hash === "#conditions") open(); }
+  window.addEventListener("hashchange", fromHash);
+  fromHash();
 })();
 </script>
 </body>

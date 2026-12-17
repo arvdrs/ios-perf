@@ -1,9 +1,10 @@
 """Write ``summary.docx``: the report's content as a Word document, in the report's order.
 
-Sections follow ``report.html``: title and run line, Conclusion (Issues Detected, Passed Audits,
-Not Measured, Summary, How the test behaved), Results Against Limits, Steps, Test Results (app size,
-launch, and every metric section with the report's headline numbers), Network Logs, Diagnostic
-Logs, Test Conditions and definitions, and the baseline comparison when there is one.
+Sections follow ``report.html``: title and run line, Test Results (app size, launch, and every
+metric section with the report's headline numbers), Network Logs, Conclusion (Issues Detected,
+Passed Audits, Not Measured, Summary, How the test behaved), Results Against Limits, Steps, the
+baseline comparison when there is one, Diagnostic Logs, and last Test Conditions and definitions
+(a window in the report, an appendix here).
 
 Headline numbers come from :mod:`ios_perf.reports.headlines` and wording from
 :mod:`ios_perf.reports.narrative`, the same as the HTML, so the two files agree. Charts and the
@@ -336,7 +337,79 @@ def build_docx(ctx: ReportContext) -> DocumentType:
         val.bold = True
     _muted(doc, h.tool).paragraph_format.space_before = Pt(6)
 
-    # 2. Conclusion
+    # 2-3. App size, launch and the metric sections
+    doc.add_heading("Test Results", level=1)
+    _muted(doc, "Charts over time, synced to the run's video, are in report.html.")
+    _section(doc, "app_size", heads, audit)
+    _section(doc, "launch", heads, audit)
+    st = rep.app_startup_time
+    launches = [("Cold", i, v) for i, v in enumerate(st.cold.samplesMs, 1)] + [
+        ("Warm", i, v) for i, v in enumerate(st.warm.samplesMs, 1)
+    ]
+    if launches:
+        _table(
+            doc,
+            ["Launch", "Start type", "Load time"],
+            [[f"#{i}", f"{kind} start", fmt_num(v, 0, "ms")] for kind, i, v in launches],
+            numeric={2},
+            widths=[3, 5, 3],
+        )
+        _muted(
+            doc,
+            f"Cold p90 {fmt_num(st.cold.p90, 0, 'ms')} over {len(st.cold.samplesMs)} launches · "
+            f"warm p90 {fmt_num(st.warm.p90, 0, 'ms')} over {len(st.warm.samplesMs)}.",
+        )
+    else:
+        _muted(
+            doc,
+            "Launch time was not captured in this run, so it is reported as not measured, "
+            "not as 0 or a pass."
+            + (" (The imported report shows 0 / “<1 s” for it.)" if r.source else ""),
+        )
+    for key in ("frames", "memory", "cpu", "devmem", "temp", "battery"):
+        _section(doc, key, heads, audit)
+    for hl in heads["energy"]:
+        _stat(doc, hl, audit)
+    for key in ("disk", "net_data"):
+        _section(doc, key, heads, audit)
+
+    # 4. Network logs
+    doc.add_heading("Network Logs", level=1)
+    for hl in heads["network"]:
+        _stat(doc, hl, audit)
+    _bullets(doc, ctx.network_text)
+    n = ctx.network
+    if n is not None and n.summary.requests:
+        if n.slowest:
+            doc.add_heading(f"Slowest {min(_TOP, len(n.slowest))} requests", level=2)
+            _request_table(doc, n.slowest[:_TOP])
+        if n.failures:
+            doc.add_heading(f"Failed requests ({len(n.failures)})", level=2)
+            _request_table(doc, n.failures[: _TOP * 2])
+            if len(n.failures) > _TOP * 2:
+                _muted(doc, f"First {_TOP * 2} shown; the full list is in report.html.")
+        if n.hosts:
+            doc.add_heading("Busiest hosts", level=2)
+            _table(
+                doc,
+                ["Host", "Requests", "Failed", "Data", "Avg response"],
+                [
+                    [
+                        hs.host,
+                        fmt_num(hs.requests, 0),
+                        fmt_num(hs.failed, 0),
+                        fmt_num(hs.response_kb, 1, "KB"),
+                        fmt_num(hs.avg_ms, 0, "ms"),
+                    ]
+                    for hs in n.hosts[:_TOP]
+                ],
+                numeric={1, 2, 3, 4},
+                size=8.5,
+                widths=[7, 2.2, 2, 3, 2.8],
+            )
+        _muted(doc, "URLs are shown without query strings, which can carry tokens.")
+
+    # 5. Conclusion
     doc.add_heading("Conclusion", level=1)
     doc.add_heading(f"Issues Detected ({len(ctx.top_issues)})", level=2)
     if ctx.top_issues:
@@ -360,7 +433,7 @@ def build_docx(ctx: ReportContext) -> DocumentType:
     doc.add_heading("How the test behaved", level=2)
     _bullets(doc, ctx.behaviour)
 
-    # 3. Results against limits
+    # 6. Results against limits
     doc.add_heading("Results Against Limits", level=1)
     table = _table(
         doc,
@@ -381,7 +454,7 @@ def build_docx(ctx: ReportContext) -> DocumentType:
     _colour_status(table, 4, [a.status for a in ctx.audits])
     _bullets(doc, [_limit_line(a) for a in ctx.audits])
 
-    # 4. Steps
+    # 7. Steps
     doc.add_heading("Steps", level=1)
     if ctx.steps:
 
@@ -433,79 +506,27 @@ def build_docx(ctx: ReportContext) -> DocumentType:
             + ". Mark steps with “ios-perf step <name>” to get per-step results."
         )
 
-    # 5-6. App size, launch and the metric sections
-    doc.add_heading("Test Results", level=1)
-    _muted(doc, "Charts over time, synced to the run's video, are in report.html.")
-    _section(doc, "app_size", heads, audit)
-    _section(doc, "launch", heads, audit)
-    st = rep.app_startup_time
-    launches = [("Cold", i, v) for i, v in enumerate(st.cold.samplesMs, 1)] + [
-        ("Warm", i, v) for i, v in enumerate(st.warm.samplesMs, 1)
-    ]
-    if launches:
+    # 8. Comparison
+    if ctx.comparison:
+        doc.add_heading("Comparison with Baseline", level=1)
+        doc.add_paragraph(f"Baseline: {ctx.baseline_name}")
         _table(
             doc,
-            ["Launch", "Start type", "Load time"],
-            [[f"#{i}", f"{kind} start", fmt_num(v, 0, "ms")] for kind, i, v in launches],
-            numeric={2},
-            widths=[3, 5, 3],
-        )
-        _muted(
-            doc,
-            f"Cold p90 {fmt_num(st.cold.p90, 0, 'ms')} over {len(st.cold.samplesMs)} launches · "
-            f"warm p90 {fmt_num(st.warm.p90, 0, 'ms')} over {len(st.warm.samplesMs)}.",
-        )
-    else:
-        _muted(
-            doc,
-            "Launch time was not captured in this run, so it is reported as not measured, "
-            "not as 0 or a pass."
-            + (" (The imported report shows 0 / “<1 s” for it.)" if r.source else ""),
-        )
-    for key in ("frames", "memory", "cpu", "devmem", "temp", "battery"):
-        _section(doc, key, heads, audit)
-    for hl in heads["energy"]:
-        _stat(doc, hl, audit)
-    for key in ("disk", "net_data"):
-        _section(doc, key, heads, audit)
-
-    # 7. Network logs
-    doc.add_heading("Network Logs", level=1)
-    for hl in heads["network"]:
-        _stat(doc, hl, audit)
-    _bullets(doc, ctx.network_text)
-    n = ctx.network
-    if n is not None and n.summary.requests:
-        if n.slowest:
-            doc.add_heading(f"Slowest {min(_TOP, len(n.slowest))} requests", level=2)
-            _request_table(doc, n.slowest[:_TOP])
-        if n.failures:
-            doc.add_heading(f"Failed requests ({len(n.failures)})", level=2)
-            _request_table(doc, n.failures[: _TOP * 2])
-            if len(n.failures) > _TOP * 2:
-                _muted(doc, f"First {_TOP * 2} shown; the full list is in report.html.")
-        if n.hosts:
-            doc.add_heading("Busiest hosts", level=2)
-            _table(
-                doc,
-                ["Host", "Requests", "Failed", "Data", "Avg response"],
+            ["Metric", "Baseline", "This run", "Change", "Verdict"],
+            [
                 [
-                    [
-                        hs.host,
-                        fmt_num(hs.requests, 0),
-                        fmt_num(hs.failed, 0),
-                        fmt_num(hs.response_kb, 1, "KB"),
-                        fmt_num(hs.avg_ms, 0, "ms"),
-                    ]
-                    for hs in n.hosts[:_TOP]
-                ],
-                numeric={1, 2, 3, 4},
-                size=8.5,
-                widths=[7, 2.2, 2, 3, 2.8],
-            )
-        _muted(doc, "URLs are shown without query strings, which can carry tokens.")
-
-    # 8. Diagnostic logs
+                    row.name,
+                    fmt_num(row.baseline, 2, row.unit),
+                    fmt_num(row.run, 2, row.unit),
+                    "–" if row.delta_pct is None else f"{row.delta_pct:+.1f} %",
+                    row.verdict.replace("_", " ").capitalize(),
+                ]
+                for row in ctx.comparison
+            ],
+            numeric={1, 2, 3},
+            widths=[5.5, 3, 3, 2.5, 3],
+        )
+    # 9. Diagnostic logs
     doc.add_heading("Diagnostic Logs", level=1)
     _bullets(doc, ctx.diagnostics_text)
     d = ctx.diagnostics
@@ -546,7 +567,7 @@ def build_docx(ctx: ReportContext) -> DocumentType:
     else:
         _muted(doc, "Not collected.")
 
-    # 9. Test conditions and definitions
+    # 10. Test conditions and definitions: a window in the report, an appendix here
     doc.add_heading("Test Conditions", level=1)
     cond = r.conditions
     dev = r.device
@@ -586,26 +607,6 @@ def build_docx(ctx: ReportContext) -> DocumentType:
         p.add_run(f"{term}: ").bold = True
         p.add_run(text)
 
-    # 10. Comparison
-    if ctx.comparison:
-        doc.add_heading("Comparison with Baseline", level=1)
-        doc.add_paragraph(f"Baseline: {ctx.baseline_name}")
-        _table(
-            doc,
-            ["Metric", "Baseline", "This run", "Change", "Verdict"],
-            [
-                [
-                    row.name,
-                    fmt_num(row.baseline, 2, row.unit),
-                    fmt_num(row.run, 2, row.unit),
-                    "–" if row.delta_pct is None else f"{row.delta_pct:+.1f} %",
-                    row.verdict.replace("_", " ").capitalize(),
-                ]
-                for row in ctx.comparison
-            ],
-            numeric={1, 2, 3},
-            widths=[5.5, 3, 3, 2.5, 3],
-        )
     return doc
 
 
