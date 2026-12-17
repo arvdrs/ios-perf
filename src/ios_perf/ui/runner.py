@@ -32,8 +32,8 @@ log = logging.getLogger(__name__)
 
 LOG_LINES = 400
 #: Phases in which the test is still going (a new one cannot start).
-ACTIVE = ("starting_process", "preparing", "launch_timing", "starting", "recording", "stopping",
-          "packaging")  # fmt: skip
+ACTIVE = ("starting_process", "preparing", "checking", "launch_timing", "starting", "recording",
+          "stopping", "packaging")  # fmt: skip
 
 
 class RunnerError(RuntimeError):
@@ -114,6 +114,8 @@ class Session:
     proxy: dict[str, Any] | None = None
     #: Latest live capture progress: {"t", "video": {...}, "proxy": {...}}.
     capture: dict[str, Any] = field(default_factory=dict)
+    #: Checks before recording, in order: {"key", "label", "status", "detail", "fix"}.
+    checks: list[dict[str, Any]] = field(default_factory=list)
     error: str | None = None
     cancelled: bool = False  # stopped from the UI before recording began
     exit_code: int | None = None
@@ -173,6 +175,8 @@ class Session:
             "video": self.video,
             "proxy": self.proxy,
             "capture": self.capture,
+            "checks": self.checks,
+            "checksFailed": any(c.get("status") == "fail" for c in self.checks),
             "error": self.error,
             "exitCode": self.exit_code,
             "cancelled": self.cancelled,
@@ -274,7 +278,7 @@ class Runner:
                 session.ended_mono = time.monotonic()
             if session.phase != "done":
                 session.phase = "failed"
-                if session.cancelled and code in (130, -signal.SIGINT):
+                if session.cancelled:
                     session.error = "cancelled before recording started; nothing was recorded"
                 elif not session.error:
                     session.error = (
@@ -404,6 +408,14 @@ def apply_event(session: Session, event: dict[str, Any]) -> None:
         }
     elif kind == "capture":
         session.capture = {k: v for k, v in event.items() if k != "event"}
+    elif kind == "check":
+        check = {k: event.get(k) for k in ("key", "label", "status", "detail", "fix")}
+        for i, old in enumerate(session.checks):
+            if old.get("key") == check["key"]:
+                session.checks[i] = check
+                break
+        else:
+            session.checks.append(check)
     elif kind == "step":
         session.steps.append({"name": event.get("name"), "t": event.get("t")})
     elif kind == "done":

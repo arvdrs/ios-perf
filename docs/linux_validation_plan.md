@@ -23,6 +23,14 @@ ios-perf doctor               # expect all PASS, charging WARN over USB
 pytest -m device              # 5 tests now (app icons added)
 ```
 
+## 1b. Checks before recording (added 2026-12-17)
+
+Every run now checks its captures before recording (`session/preflight.py`). On Linux confirm:
+a run with video passes "Screen capture"; a run with HAR passes "API calls (proxy)" once the
+iPhone's proxy points at this machine and trusts its CA, and fails with the fix otherwise
+(e.g. `--har-port 8099` while the phone points at 8080: exit 1, no results folder). If pip's
+`mitmdump` (not the Homebrew binary) is used, check that `.proxy-events.txt` grows live.
+
 ## 2. CLI run with the new collectors (`--no-har`)
 
 `ios-perf run --app com.google.chrome.ios --name linux_new_collectors --no-har`, ~3 minutes:

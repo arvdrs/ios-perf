@@ -58,7 +58,7 @@ to them with **pymobiledevice3** (open source, works on macOS, Linux and Windows
 | Slow frames | DVT kdebug trace (`CoreProfileSessionTap`) of the display pipeline (class 0x31, subclass 0x80): event `0x318001d4` bursts once per frame drawn | Device-wide; ~500 events/s. Event identified on iOS 27.2.1, not named by Apple: an empty `slow_frames` on another iOS means it changed. Only one kdebug session per device (not with Instruments open) |
 | Frozen frames, hangs | Same kdebug session, plus HID input (class 0x05, subclass 0x23): event `0x05238080` with arg1 = 11 (digitizer) is a touch, ~130/s while a finger moves, ~1 per 0.8 s while it rests | Only seen **while a finger drags** (decided 2026-12-15): a frame gap alone cannot tell a freeze from an idle screen |
 | Network up/down per app | DVT network monitor, per process | |
-| API calls, response times, HAR | **mitmproxy** (`mitmdump --set hardump`) on the host's LAN address, port 8080; iPhone Wi-Fi proxy + trusted CA | Needs a build without certificate pinning. Device-wide: includes iOS and other apps' traffic. `network.har` is sanitized before it is kept: credential headers, cookies, secret-named or token-like query values (also in Location/Referer) redacted, bodies removed. No requests → `har` not measured, with the reason from the proxy's connection log |
+| API calls, response times, HAR | **mitmproxy** (`mitmdump --set hardump`) on the host's LAN address, port 8080; iPhone Wi-Fi proxy + trusted CA | Needs a build without certificate pinning. Device-wide: includes iOS and other apps' traffic. `network.har` is sanitized before it is kept: credential headers, cookies, secret-named or token-like query values (also in Location/Referer) redacted, bodies removed. No requests → `har` not measured, with the reason from the proxy's connection log. Our addon `capture/mitm_flows.py` (`-s`) writes connections, TLS accept/refuse and requests (client, scheme, host, status; never URLs) to a live event file (`IOS_PERF_PROXY_EVENTS`): mitmdump's own log is block-buffered in a file (the Homebrew binary ignores `PYTHONUNBUFFERED`), so it cannot be followed live (found 2026-12-17). Apple's own hosts always refuse the proxy (pinned) and are left out of problem messages |
 | Battery mAh, capacity, current, voltage, temperature | Diagnostics service, battery registry | Phone must **not** be charging during a run |
 | Energy impact per app (CPU, GPU, display, network, location, overhead) | DVT Energy gauge (`com.apple.xcode.debug-gauge-data-providers.Energy`, Xcode's Energy Impact), per PID, polled 1/s | **Decided 2026-12-15** as the per-app power measure (BrowserStack's "Application Battery" mAh is an undisclosed estimate). A unitless score, **not mAh**; valid while charging. First sample of a gauge (age 0) is a warm-up and dropped |
 | App size | Installation proxy (static + dynamic disk usage) | |
@@ -137,12 +137,14 @@ ios-perf-tool/
 │   │   └── battery.py         # mAh, capacity, current, voltage, temperature
 │   ├── capture/
 │   │   ├── har_proxy.py       # mitmproxy control → network.har
+│   │   ├── mitm_flows.py      # mitmproxy addon (-s): live event file, never imported by ios-perf
 │   │   ├── video.py           # screenshots → video.mp4
 │   │   ├── syslog.py          # app log filter → syslog.txt
 │   │   └── crashlogs.py       # select the app's new crash reports
 │   ├── session/
 │   │   ├── capture.py         # M4: tunnel + collectors + app watcher → records, 15 s CSV flush
 │   │   ├── artifacts.py       # M7: starts/stops syslog, video, crash logs, HAR proxy; keeps errors
+│   │   ├── preflight.py       # checks before recording: screen capture, proxy + CA; fail = no run
 │   │   ├── package.py         # M4: records → timeseries.csv, result.json, capture.json, reports
 │   │   ├── controller.py      # run lifecycle: record → steps (terminal + control server) → stop → package
 │   │   ├── control.py         # local control: 127.0.0.1 HTTP + token, state file ~/.ios-perf/runs/<pid>.json
@@ -223,8 +225,17 @@ system fonts and no third-party names or assets. Rules:
   variables); IDs (bundle ID, result folder) go in tooltips, not on cards and rows.
 - Compare = `reports.build.build_reports(run, baseline)`: it rewrites the newer run's `report.html`
   with the comparison section.
+- **Decided 2026-12-17: no recording unless every requested capture works.** `ios-perf run` (CLI and
+  UI) runs `session/preflight.py` once the developer services are open, before launch timing:
+  iPhone and app ready; screen capture (one screenshot within 10 s, when video is on); API calls
+  (a check-only proxy on the run's port, the app opened and restarted once if idle 10 s, at least
+  one HTTPS request from the iPhone answered within 30 s, when HAR is on). A failed check exits
+  with the fix (exit 1, no results folder); the UI shows the checklist live (`check` events, phase
+  `checking`) and a "Not ready to record" card with a Try again button. USB power is a note, never
+  a blocker (USB always charges the phone). There is no flag to skip the checks: turn the capture
+  off instead (`--no-video`, `--no-har`).
 - While recording, `run --events` sends `capture` events every 3 s (video frames, time since the
-  last frame, proxy connections from the iPhone; no URLs). The session screen warns when the
+  last frame, proxy connections and requests from the iPhone; no URLs). The session screen warns when the
   iPhone sends no screen images or no traffic reaches the proxy, while the tester can still act;
   the result card lists each requested artifact that is missing, with the reason from
   `capture.json`. The proxy address is shown before the test starts (`<name>.local` on macOS).
@@ -238,7 +249,8 @@ steps: [login, dashboard_load, portfolio_view, fund_details, transactions_scroll
 ```
 
 Run lifecycle:
-1. Health check (fail fast with a clear message).
+1. Health check (fail fast with a clear message), then the checks before recording (above): a
+   failed check stops the run before anything is recorded.
 2. Launch timing: N cold launches, then N warm launches (tool kills/launches the app itself;
    `--launches 0` skips it). **Decided 2026-12-11:** this runs *before* the collectors start, so the
    timeseries, memory growth and steps cover only the scenario, not the tool's own launches.
@@ -294,7 +306,11 @@ Missing values are empty, never 0 (0 means measured zero).
   so the copied thresholds keep their meaning).
 - Binning to 1 s: counters (disk, network, frames, slow_frames, frozen_frames, hangs, drag_s) are summed, levels averaged. A source
   sampling slightly slower than 1 Hz (BrowserStack: ~1.1 s) leaves some seconds empty; that is
-  expected and shown as empty, not interpolated.
+  expected and stays empty in the CSV and the statistics, never interpolated. **Decided
+  2026-12-17:** the report's charts draw the line straight across a short gap (neighbours ≤ 3 s
+  apart, 5 s for temperature/battery), as BrowserStack's charts join samples taken 0.7–2 s apart;
+  the tooltip says "no sample" there. Chart.js 4.6's numeric `spanGaps` still splits at null
+  points, so `report.html.j2` bridges them itself (`points()`).
 
 ### 7.2 `result.json`
 

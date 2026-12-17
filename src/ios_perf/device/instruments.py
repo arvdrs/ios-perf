@@ -129,11 +129,11 @@ async def pid_for_bundle(dvt_conn: Any, bundle_id: str) -> int | None:
     return int(pid) or None
 
 
-async def launch_app(dvt_conn: Any, bundle_id: str) -> int:
-    """Launch (or bring to front) an installed app. Returns its PID."""
+async def launch_app(dvt_conn: Any, bundle_id: str, fresh: bool = False) -> int:
+    """Launch (or bring to front) an installed app; `fresh` ends a running copy first."""
     try:
         async with ProcessControl(dvt_conn) as pc:
-            return int(await pc.launch(bundle_id, kill_existing=False))
+            return int(await pc.launch(bundle_id, kill_existing=fresh))
     except Exception as exc:
         raise translate(exc, ErrorKind.SERVICE) from exc
 

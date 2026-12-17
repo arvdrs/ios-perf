@@ -386,6 +386,18 @@ label.field > span, .field-label {
 .banner.done { background: rgba(13, 148, 136, 0.22); border: 1px solid rgba(20, 184, 166, 0.5);
   color: #99f6e4; }
 .stage-alerts { width: 100%; max-width: 760px; display: flex; flex-direction: column; gap: 8px; }
+.stage-checks { width: 100%; max-width: 760px; }
+.stage-checks:not(:empty) { margin: -8px 0 16px; }
+.stage-checks .checks { border-color: var(--stage-line, #334155); }
+.stage-checks .check { border-color: var(--stage-line, #334155); background: rgba(15, 23, 42, 0.55);
+  color: #e2e8f0; font-size: 13px; }
+.stage-checks .check small { color: #94a3b8; }
+.stage-checks .check .fix { color: #fcd34d; }
+.stage-checks .check .spinner, .check .spinner-sm { width: 12px; height: 12px; margin-top: 6px; flex: none; }
+/* Never let a long warning or check widen the stage over the side panel. */
+.workspace > * { min-width: 0; }
+.stage-alert, .stage-checks .check { overflow-wrap: anywhere; }
+.panel { position: relative; z-index: 1; }
 .stage-alerts:not(:empty) { margin: -8px 0 16px; }
 .stage-alert { display: flex; gap: 12px; align-items: flex-start; padding: 12px 16px;
   border-radius: 10px; background: rgba(217, 119, 6, 0.18); border: 1px solid rgba(245, 158, 11, 0.6);

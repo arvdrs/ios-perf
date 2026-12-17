@@ -118,6 +118,22 @@ def test_apply_event_follows_a_run() -> None:
     assert s.phase == "done" and not s.active and s.ended_mono is not None
 
 
+def test_check_events_update_one_row_each_and_flag_a_failure() -> None:
+    s = Session(request=_req())
+    apply_event(s, {"event": "phase", "phase": "checking"})
+    assert s.active
+    for status in ("pending", "running", "fail"):
+        apply_event(
+            s,
+            {"event": "check", "key": "har", "label": "API calls (proxy)", "status": status,
+             "detail": "no traffic", "fix": "set the proxy"},
+        )  # fmt: skip
+    apply_event(s, {"event": "check", "key": "power", "label": "Power", "status": "note"})
+    snap = s.snapshot()
+    assert [c["key"] for c in snap["checks"]] == ["har", "power"]
+    assert snap["checks"][0]["status"] == "fail" and snap["checksFailed"] is True
+
+
 def test_stop_from_ui_is_not_undone_by_a_late_phase_event() -> None:
     s = Session(request=_req(), phase="stopping")
     apply_event(s, {"event": "phase", "phase": "recording"})

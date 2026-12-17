@@ -17,6 +17,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import os
 import re
 import signal
 import socket
@@ -33,6 +34,16 @@ log = logging.getLogger(__name__)
 HAR_FILE = "network.har"
 RAW_HAR_FILE = ".network.raw.har"  # mitmproxy's own output; deleted after sanitizing
 PROXY_LOG_FILE = ".proxy.log"  # connection events only (flow_detail=0: no URLs); parsed, deleted
+#: Our mitmproxy addon: connections, TLS results and requests (host + status, no URLs), written
+#: live to PROXY_EVENTS_FILE (mitmdump's own log is block-buffered, so it cannot be followed).
+FLOW_ADDON = Path(__file__).with_name("mitm_flows.py")
+PROXY_EVENTS_FILE = ".proxy-events.txt"  # parsed, deleted
+EVENTS_ENV = "IOS_PERF_PROXY_EVENTS"  # same name as mitm_flows.ENV
+#: Apple's own services refuse any proxy certificate (pinned); they say nothing about the app.
+APPLE_DOMAINS = (
+    "apple.com", "icloud.com", "apple-cloudkit.com", "mzstatic.com", "cdn-apple.com",
+    "itunes.com", "icloud-content.com", "aaplimg.com", "apple-dns.net",
+)  # fmt: skip
 DEFAULT_PORT = 8080
 START_TIMEOUT_S = 15
 STOP_TIMEOUT_S = 60
@@ -208,21 +219,21 @@ def local_name() -> str | None:
     return f"{host}.local" if host and host != "localhost" else None
 
 
-def mitmdump_command(mitmdump: str, host: str, port: int, raw_har: Path) -> list[str]:
+def mitmdump_command(mitmdump: str, host: str, port: int, raw_har: Path | None) -> list[str]:
+    """mitmdump on `host:port`; `raw_har` None: no HAR (the pre-recording proxy check)."""
+    cmd = [mitmdump, "--listen-host", host, "--listen-port", str(port)]
+    if raw_har is not None:
+        cmd += ["--set", f"hardump={raw_har}"]
     return [
-        mitmdump,
-        "--listen-host",
-        host,
-        "--listen-port",
-        str(port),
-        "--set",
-        f"hardump={raw_har}",
+        *cmd,
         # Connection events (client IP, server host, TLS failures) but no request lines: URLs
-        # can carry tokens and must not end up in a log.
+        # can carry tokens and must not end up in a log. Our addon adds host + status per request.
         "--set",
         "flow_detail=0",
         "--set",
         "termlog_verbosity=info",
+        "-s",
+        str(FLOW_ADDON),
     ]
 
 
@@ -232,15 +243,27 @@ _UNTRUSTED = re.compile(r"client does not trust the proxy's certificate for (\S+
 
 @dataclass
 class ProxyLog:
-    """What the proxy saw, from its connection log (no URLs)."""
+    """What the proxy saw, from our addon's events (or mitmdump's log); never URLs."""
 
     connections: int = 0
     clients: tuple[str, ...] = ()
     untrusted_hosts: tuple[str, ...] = ()  # TLS refused: CA not trusted, or pinning
+    #: Requests that finished (with a response or an error).
+    requests: int = 0
+    #: HTTPS requests that got a response: proof that the phone trusts the proxy's CA.
+    https_answered: int = 0
+
+
+def is_apple_host(host: str) -> bool:
+    h = host.lower().rstrip(".")
+    return any(h == d or h.endswith("." + d) for d in APPLE_DOMAINS)
 
 
 def parse_proxy_log(text: str, own_address: str | None = None) -> ProxyLog:
-    """Connections, client IPs and refused hosts; `own_address` (our start-up check) is skipped."""
+    """mitmdump's own log: connections, client IPs, refused hosts (no request counts).
+
+    `own_address` (our start-up check) is skipped.
+    """
     clients: dict[str, None] = {}
     untrusted: dict[str, None] = {}
     connections = 0
@@ -255,6 +278,31 @@ def parse_proxy_log(text: str, own_address: str | None = None) -> ProxyLog:
     return ProxyLog(connections, tuple(clients), tuple(untrusted))
 
 
+def parse_proxy_events(text: str, own_address: str | None = None) -> ProxyLog:
+    """Our addon's event lines (see `mitm_flows`). Refused hosts: never accepted, app's first."""
+    clients: dict[str, None] = {}
+    refused: dict[str, None] = {}
+    accepted: set[str] = set()
+    connections = requests = https_answered = 0
+    for line in text.splitlines():
+        f = line.split()
+        if len(f) < 2 or (own_address and f[1] == own_address):
+            continue
+        if f[0] == "connect":
+            connections += 1
+            clients[f[1]] = None
+        elif f[0] == "tls-fail" and len(f) == 3 and f[2] != "?":
+            refused[f[2]] = None
+        elif f[0] == "tls-ok" and len(f) == 3:
+            accepted.add(f[2])
+        elif f[0] == "flow" and len(f) == 5:
+            requests += 1
+            if f[2] == "https" and f[4].isdigit() and int(f[4]) > 0:
+                https_answered += 1
+    hosts = sorted((h for h in refused if h not in accepted), key=is_apple_host)
+    return ProxyLog(connections, tuple(clients), tuple(hosts), requests, https_answered)
+
+
 def no_requests_hint(log: ProxyLog, address: str | None, port: int) -> str:
     """Why the proxy recorded no requests, in words a tester can act on."""
     if log.connections == 0:
@@ -262,15 +310,20 @@ def no_requests_hint(log: ProxyLog, address: str | None, port: int) -> str:
             f"the proxy saw no connections: was the iPhone's Wi-Fi proxy set to {address}:{port}, "
             "with the phone on the same network as this machine?"
         )
-    if log.untrusted_hosts:
-        hosts = ", ".join(log.untrusted_hosts[:5])
+    app_hosts = [h for h in log.untrusted_hosts if not is_apple_host(h)]
+    if app_hosts:
+        hosts = ", ".join(app_hosts[:5])
         return (
             f"the phone reached the proxy ({log.connections} connections) but refused its "
             f"certificate for {hosts}: install and trust the mitmproxy CA (http://mitm.it, then "
             "Settings > General > About > Certificate Trust Settings), or the app pins "
             "certificates"
         )
-    return f"the phone reached the proxy ({log.connections} connections) but no request completed"
+    return (
+        f"the phone reached the proxy ({log.connections} connections) but no request completed: "
+        "did the app call its servers during the recording? (Apple's own services always refuse "
+        "a proxy and are not counted)"
+    )
 
 
 @dataclass
@@ -283,14 +336,21 @@ class HarStats:
 
 
 class HarProxy:
-    """Runs mitmdump for the length of the recording; `stop()` writes the sanitized HAR."""
+    """Runs mitmdump for the length of the recording; `stop()` writes the sanitized HAR.
 
-    def __init__(self, out_dir: Path, mitmdump: str, port: int = DEFAULT_PORT) -> None:
+    `har=False` runs the proxy without writing a HAR (the pre-recording check).
+    """
+
+    def __init__(
+        self, out_dir: Path, mitmdump: str, port: int = DEFAULT_PORT, har: bool = True
+    ) -> None:
         self.out_dir = out_dir
         self.mitmdump = mitmdump
+        self.har = har
         self.raw = out_dir / RAW_HAR_FILE
         self.path = out_dir / HAR_FILE
         self.log_path = out_dir / PROXY_LOG_FILE
+        self.events_path = out_dir / PROXY_EVENTS_FILE
         self.stats = HarStats(port=port)
         self._proc: asyncio.subprocess.Process | None = None
 
@@ -301,10 +361,13 @@ class HarProxy:
         self.stats.address = host
         with self.log_path.open("wb") as log_fh:  # the child keeps its own copy of the handle
             self._proc = await asyncio.create_subprocess_exec(
-                *mitmdump_command(self.mitmdump, host, self.stats.port, self.raw),
+                *mitmdump_command(
+                    self.mitmdump, host, self.stats.port, self.raw if self.har else None
+                ),
                 stdin=asyncio.subprocess.DEVNULL,
                 stdout=log_fh,
                 stderr=asyncio.subprocess.PIPE,
+                env={**os.environ, EVENTS_ENV: str(self.events_path)},
                 start_new_session=True,  # Ctrl+C in the terminal goes to us, not to mitmdump
             )
         loop = asyncio.get_running_loop()
@@ -339,25 +402,38 @@ class HarProxy:
                 proc.kill()
                 self.stats.error = "mitmdump did not stop in time; the HAR may be missing"
         self._read_log()
-        self._write_sanitized()
+        if self.har:
+            self._write_sanitized()
 
     def live(self) -> ProxyLog:
-        """Connections so far (the log is written as they happen)."""
+        """What the proxy saw so far, from the addon's event file (written line by line)."""
+        return self._seen()
+
+    def _seen(self) -> ProxyLog:
+        addr = self.stats.address
         try:
-            text = self.log_path.read_text(errors="replace")
+            events_text = self.events_path.read_text(errors="replace")
         except OSError:
-            return ProxyLog()
-        return parse_proxy_log(text, self.stats.address)
+            events_text = None
+        try:
+            log_text = self.log_path.read_text(errors="replace")
+        except OSError:
+            log_text = ""
+        logged = parse_proxy_log(log_text, addr)
+        if events_text is None:  # addon not loaded (older mitmproxy?): mitmdump's own log
+            return logged
+        seen = parse_proxy_events(events_text, addr)
+        # mitmdump's log names the hosts that explicitly distrust the CA: list those first.
+        hosts = dict.fromkeys(logged.untrusted_hosts + seen.untrusted_hosts)
+        return ProxyLog(
+            seen.connections, seen.clients, tuple(hosts), seen.requests, seen.https_answered
+        )
 
     def _read_log(self) -> None:
-        try:
-            text = self.log_path.read_text(errors="replace")
-            self.stats.log = parse_proxy_log(text, self.stats.address)
-        except OSError:
-            return
-        finally:
+        self.stats.log = self._seen()
+        for path in (self.log_path, self.events_path):
             with contextlib.suppress(OSError):
-                self.log_path.unlink()
+                path.unlink()
 
     def _write_sanitized(self) -> None:
         if not self.raw.exists():
@@ -382,5 +458,6 @@ class HarProxy:
             out["connections"] = s.log.connections
             out["clients"] = list(s.log.clients)
             out["untrustedHosts"] = list(s.log.untrusted_hosts)
+            out["requestsSeen"] = s.log.requests
         out["error"] = s.error
         return out

@@ -729,6 +729,48 @@ function captureWarnings(s) {
   return out;
 }
 
+// ---------------------------------------------------------------- checks before recording
+
+const CHECK_DOT = { pass: "dot-ok", fail: "dot-bad", note: "dot-warn", pending: "dot-off" };
+
+function checkRows(checks, onlyFailed = false) {
+  return h("div", { class: "checks" }, checks.filter((c) => !onlyFailed || c.status === "fail").map((c) =>
+    h("div", { class: `check check-${c.status}` },
+      c.status === "running" ? h("span", { class: "spinner spinner-sm" }) : h("span", { class: `dot ${CHECK_DOT[c.status] || "dot-off"}` }),
+      h("div", {}, h("b", {}, c.label), c.detail ? h("small", {}, c.detail) : null,
+        c.fix && c.status !== "pass" ? h("small", { class: "fix" }, c.fix) : null))));
+}
+
+/** The checklist under the banner while the run checks the captures (and after a failed check). */
+function renderRunChecks(s) {
+  const box = document.getElementById("s-checks");
+  if (!box) return;
+  const show = (s.checks || []).length && (s.phase === "checking" || (s.phase === "failed" && s.checksFailed));
+  const sig = show ? JSON.stringify(s.checks) : "";
+  if (box.dataset.sig === sig) return;
+  box.dataset.sig = sig;
+  replace(box, show ? checkRows(s.checks) : null);
+}
+
+/** Start the same test again (after a failed check). */
+async function retryTest() {
+  const s = S.session;
+  if (!s) return;
+  const body = {
+    udid: s.udid, bundleId: s.bundleId, name: s.name, launches: s.options.launches,
+    video: s.options.video, har: s.options.har, syslog: s.options.syslog, crashlogs: s.options.crashlogs,
+    durationS: s.options.durationS,
+  };
+  if ((s.journey || []).length) body.journeySteps = s.journey;
+  try {
+    S.session = await api("/api/session/start", { body });
+    S.log = []; S.logSeq = 0; S.tab = "steps"; S.overlayClosed = false;
+    renderSession();
+  } catch (err) {
+    toast(err.message, true);
+  }
+}
+
 function renderWarnings(s) {
   const box = document.getElementById("s-alerts");
   if (!box) return;
@@ -749,6 +791,8 @@ const PHASES = {
     big: "Connecting to the iPhone…", small: "Opening the developer services. Takes a few seconds." },
   preparing: { chip: "Connecting", cls: "ph-busy", banner: "busy", icon: "usb",
     big: "Connecting to the iPhone…", small: "Opening the developer services. Takes a few seconds." },
+  checking: { chip: "Checking", cls: "ph-busy", banner: "busy", icon: "check",
+    big: "Checking before recording…", small: "Making sure every capture works. Leave the phone unlocked; this takes up to 30 seconds." },
   launch_timing: { chip: "Timing launches", cls: "ph-wait", banner: "wait", icon: "hand",
     big: "Hands off the phone", small: "The tool is closing and opening the app to time its launches." },
   starting: { chip: "Starting", cls: "ph-busy", banner: "busy", icon: "rec",
@@ -801,6 +845,7 @@ function renderSession() {
         h("button", { class: "tool stop", id: "tool-stop", onclick: stopTest, title: "Stop and build the report" }, icon("stop"), "Stop")),
       h("div", { class: "stage", id: "stage" },
         h("div", { class: "banner", id: "s-banner" }),
+        h("div", { class: "stage-checks", id: "s-checks" }),
         h("div", { class: "stage-alerts", id: "s-alerts" }),
         h("div", { class: "phone", id: "s-phone", style: `--phone-h:${phoneHeight()}px` }, h("div", { class: "island" }),
           h("div", { class: "screen", id: "s-screen" }),
@@ -887,6 +932,9 @@ function updateSession(prev, full = false) {
   } else if (s.phase === "recording") {
     small = s.nextStep ? `Next step: “${s.nextStep}”. Press Start step in the panel when you begin it.`
       : s.journey.length ? "All journey steps are marked. Press Stop when you finish." : "Mark each step in the panel as you begin it. Press Stop when you finish.";
+  } else if (s.phase === "failed" && s.checksFailed && !s.cancelled) {
+    big = "Not ready to record";
+    small = "A check failed, so nothing was recorded. Fix it below and press Try again.";
   } else if (s.phase === "failed") {
     small = s.error || "See the log for details.";
     if (s.cancelled) {
@@ -920,6 +968,7 @@ function updateSession(prev, full = false) {
     replace(screen, h("div", { class: "screen-empty" }, icon("phone"), h("p", {}, msg)));
   }
 
+  renderRunChecks(s);
   renderWarnings(s);
   if (full || !prev || prev.phase !== s.phase || prev.steps.length !== s.steps.length
       || prev.launches.length !== s.launches.length || S.tab === "log" || S.tab === "details"
@@ -1095,8 +1144,10 @@ function renderPanel() {
     } else if (pc.connections === 0) {
       status = notice("warn", "alert", h("b", {}, "No traffic from the iPhone yet."), " Set the proxy as below; it is picked up at once, no restart needed.");
     } else {
+      const calls = pc.requests ?? null;
       status = notice("ok", "check", h("b", {}, `${pc.connections} connection${pc.connections === 1 ? "" : "s"} from the iPhone`),
-        pc.clients && pc.clients.length ? ` (${pc.clients.join(", ")})` : "", ". API calls are being recorded.");
+        pc.clients && pc.clients.length ? ` (${pc.clients.join(", ")})` : "",
+        calls === null ? ". API calls are being recorded." : `. ${calls} API call${calls === 1 ? "" : "s"} recorded so far (the whole phone's traffic).`);
     }
     replace(body,
       status,
@@ -1153,6 +1204,19 @@ async function renderOverlay() {
   stage.appendChild(overlay);
   const close = h("button", { class: "btn btn-ghost", onclick: () => { S.overlayClosed = true; overlay.remove(); } }, "Close");
 
+  if (s.phase === "failed" && s.checksFailed && !s.cancelled) {
+    const failed = s.checks.filter((c) => c.status === "fail");
+    replace(overlay, h("div", { class: "result-card", role: "dialog", "aria-label": "Not ready to record" },
+      h("div", { class: "head" }, h("div", { class: "badge bad" }, icon("alert")),
+        h("div", {}, h("h2", {}, "Not ready to record"),
+          h("div", { class: "muted" }, `${failed.length} check${failed.length === 1 ? "" : "s"} failed, so nothing was recorded. Fix ${failed.length === 1 ? "it" : "them"} and try again.`))),
+      checkRows(s.checks, true),
+      h("div", { class: "actions", style: "margin-top:16px" },
+        h("button", { class: "btn btn-primary", onclick: retryTest }, icon("refresh"), "Try again"),
+        h("a", { class: "btn", href: "#/live" }, "Back to Home"),
+        close)));
+    return;
+  }
   if (s.phase === "failed") {
     replace(overlay, h("div", { class: "result-card", role: "dialog", "aria-label": "Test stopped" },
       h("div", { class: "head" }, h("div", { class: "badge bad" }, icon(s.cancelled ? "x" : "alert")),

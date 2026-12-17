@@ -531,5 +531,21 @@ def test_live_proxy_count_and_artifact_progress(tmp_path: Path) -> None:
     cap.har = proxy
     cap.start_mono = time.monotonic()
     live = cap.live()
-    assert live["proxy"] == {"connections": 2, "clients": ["10.0.0.9"], "untrustedHosts": []}
+    assert live["proxy"] == {
+        "connections": 2,
+        "requests": 0,
+        "clients": ["10.0.0.9"],
+        "untrustedHosts": [],
+    }
+    # with the addon's event file: requests counted, Apple's pinned hosts left out of the warning
+    proxy.events_path.write_text(
+        "connect 10.0.0.9\ntls-fail 10.0.0.9 gateway.icloud.com\n"
+        "tls-fail 10.0.0.9 api.example.com\nflow 10.0.0.9 https cdn.example.com 200\n"
+    )
+    assert cap.live()["proxy"] == {
+        "connections": 1,
+        "requests": 1,
+        "clients": ["10.0.0.9"],
+        "untrustedHosts": ["api.example.com"],
+    }
     assert "video" not in live

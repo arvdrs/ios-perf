@@ -198,6 +198,15 @@ Open questions for M3/M4:
   Since then each screenshot has a 15 s limit (`video.SHOT_TIMEOUT_S`), a stuck channel stops and
   is reported in words, `doctor` takes one screenshot ("Screen capture (video)", WARN when none
   comes in 10 s) and `run --events` reports frames live so the UI warns while recording.
+* **Proxy log is not live (2026-12-17).** mitmdump's stdout to a file is block-buffered (8–14 KB
+  chunks; the Homebrew `mitmdump` is a frozen binary that ignores `PYTHONUNBUFFERED`), so a
+  pre-recording check that read it saw 0 connections while the iPhone made 46 in 20 s, and the
+  UI's live "no traffic" warning could fire falsely. Our addon `mitm_flows.py` writes its own
+  event file, flushed per line; hooks `client_connected`, `tls_established_client`,
+  `tls_failed_client`, `response`, `error` work on mitmproxy 12.3.1. With the proxy set, the
+  idle iPhone still connects every second or so, nearly all to `gateway.icloud.com` (pinned,
+  refused); an HTTPS call that decrypts (e.g. `clients3.google.com` 204) usually comes within
+  seconds, and opening the app adds its own.
 * **HAR.** `enable_http_archive_logging` does not give a HAR without an Apple-private entitlement
   (apps log `Entitled for HAR logging … = 0`). CFNetwork's "Summary" log lines
   (`Task <uuid> summary for task success {transaction_duration_ms=…, response_status=…}`) give

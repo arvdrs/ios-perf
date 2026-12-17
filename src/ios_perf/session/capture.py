@@ -1,7 +1,8 @@
 """One recording: open the tunnel once, run every collector on it, bin to 1 s rows.
 
 Lifecycle (M4): resolve device and app → open tunnel + Instruments connection → find or launch
-the app → run collectors until the duration ends or `stop` is set (Ctrl+C) → stop collectors →
+the app → checks before recording (`session.preflight`; a failed check stops here) → run
+collectors until the duration ends or `stop` is set (Ctrl+C) → stop collectors →
 return the records. ``timeseries.csv`` is flushed every few seconds so a crash still leaves
 partial results. Steps (M5) and launch timing (M6) build on this.
 """
@@ -29,6 +30,8 @@ from ios_perf.app.launch import (
     LaunchResults,
     time_launches,
 )
+from ios_perf.capture.har_proxy import mitmdump_path
+from ios_perf.capture.video import ffmpeg_path
 from ios_perf.collectors.base import AppProcess, Collector, Values
 from ios_perf.collectors.battery import BatteryCollector
 from ios_perf.collectors.energy import EnergyCollector
@@ -38,8 +41,9 @@ from ios_perf.collectors.network import NetworkCollector
 from ios_perf.collectors.sysmon import APP_COLUMNS, SysmonCollector
 from ios_perf.device import connection, info, instruments
 from ios_perf.device.instruments import AppInfo
-from ios_perf.device.types import BatteryState, DeviceError, DeviceRef, LockdownState
+from ios_perf.device.types import BatteryState, DeviceError, DeviceRef, ErrorKind, LockdownState
 from ios_perf.reports.timeseries import write_timeseries
+from ios_perf.session import preflight
 from ios_perf.session.artifacts import ArtifactCapture, ArtifactOptions
 from ios_perf.session.steps import StepTimeline
 
@@ -71,6 +75,38 @@ class CaptureError(RuntimeError):
     """Setup failed with a message the tester can act on."""
 
 
+class DevicePreflightOps:
+    """`preflight.PreflightOps` over the run's open developer connection."""
+
+    def __init__(self, provider: Any, dvt_conn: Any, bundle_id: str) -> None:
+        self.provider = provider
+        self.dvt = dvt_conn
+        self.bundle_id = bundle_id
+
+    async def screenshot(self) -> bytes:
+        async with instruments.screenshotter(self.dvt) as take:
+            return await take()
+
+    async def launch_app(self, fresh: bool = False) -> int:
+        return await instruments.launch_app(self.dvt, self.bundle_id, fresh=fresh)
+
+    async def battery(self) -> BatteryState:
+        async with instruments.diagnostics(self.provider) as svc:
+            raw = await svc.get_battery()
+        if not raw:
+            raise DeviceError(ErrorKind.SERVICE, "the iPhone reported no battery information")
+        return info.battery_from_registry(raw)
+
+    def ffmpeg(self) -> str | None:
+        return ffmpeg_path()
+
+    def mitmdump(self) -> str | None:
+        return mitmdump_path()
+
+    def proxy(self, folder: Path, mitmdump: str, port: int) -> preflight.Proxy:
+        return preflight.CheckProxy(folder, mitmdump, port)
+
+
 @dataclass
 class CaptureOptions:
     bundle_id: str
@@ -84,6 +120,8 @@ class CaptureOptions:
     artifacts: ArtifactOptions = field(default_factory=ArtifactOptions)
     #: Per-frame timing from the display kdebug trace (slow frames).
     frame_trace: bool = True
+    #: Checks before recording (`session.preflight`); a failed check stops the run.
+    checks: bool = True
 
 
 @dataclass
@@ -249,6 +287,28 @@ async def record(
         connection.developer_provider(udid, ios) as provider,
         instruments.dvt(provider) as dvt_conn,
     ):
+        if options.checks:
+            plan = preflight.Plan(
+                app_name=app.name or app.bundle_id,
+                video=options.artifacts.video,
+                har=options.artifacts.har,
+                har_port=options.artifacts.har_port,
+            )
+            checks = asyncio.create_task(
+                preflight.run_checks(DevicePreflightOps(provider, dvt_conn, app.bundle_id), plan)
+            )
+            stopped = asyncio.create_task(stop.wait())
+            await asyncio.wait({checks, stopped}, return_when=asyncio.FIRST_COMPLETED)
+            stopped.cancel()
+            if not checks.done():
+                checks.cancel()
+                with contextlib.suppress(asyncio.CancelledError, Exception):
+                    await checks
+                raise CaptureError("stopped during the checks; nothing was recorded")
+            try:
+                checks.result()
+            except preflight.PreflightFailed as exc:
+                raise CaptureError(str(exc)) from exc
         launch_results: LaunchResults | None = None
         if options.launches > 0:
             events.emit("phase", phase="launch_timing", count=options.launches)
@@ -259,14 +319,14 @@ async def record(
                 options.launches,
                 app.name or app.bundle_id,
             )
-            plan = LaunchPlan(
+            launch_plan = LaunchPlan(
                 cold=options.launches,
                 warm=options.launches,
                 background_app=options.background_app,
             )
             try:
                 launch_results = await time_launches(
-                    DeviceLaunchOps(dvt_conn), app.bundle_id, plan, stop
+                    DeviceLaunchOps(dvt_conn), app.bundle_id, launch_plan, stop
                 )
             except DeviceError as exc:
                 log.error("launch timing failed: %s (recording continues without it)", exc)

@@ -22,6 +22,7 @@ from ios_perf.capture.har_proxy import (
     DEFAULT_PORT,
     HarProxy,
     ProxyLog,
+    is_apple_host,
     local_name,
     mitmdump_path,
     no_requests_hint,
@@ -111,8 +112,10 @@ class ArtifactCapture:
             seen = self.har.live()
             out["proxy"] = {
                 "connections": seen.connections,
+                "requests": seen.requests,
                 "clients": list(seen.clients),
-                "untrustedHosts": list(seen.untrusted_hosts[:5]),
+                # Apple's own services always refuse a proxy: only the others mean a problem.
+                "untrustedHosts": [h for h in seen.untrusted_hosts if not is_apple_host(h)][:5],
             }
         return out
 

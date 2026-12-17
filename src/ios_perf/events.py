@@ -5,13 +5,17 @@ on stderr). Off by default, so `emit` costs nothing in a plain terminal run.
 
 Events (``event`` key, then its fields):
 
-* ``phase``: ``phase`` = preparing | launch_timing | starting | recording | stopping |
-  packaging | done
+* ``phase``: ``phase`` = preparing | checking | launch_timing | starting | recording |
+  stopping | packaging | done
+* ``check``: ``key`` (ready / video / har / power), ``label``, ``status`` (pending / running /
+  pass / fail / note), ``detail``, ``fix`` (what to do; null when nothing)
 * ``device``: ``name``, ``model``, ``iosVersion``, ``udid``, ``app``, ``bundleId``,
   ``version``, ``build``
 * ``launch``: ``kind`` (cold / warm), ``index``, ``count``, ``ms`` (or null), ``error``
 * ``recording``: ``resultsDir``, ``video``, ``durationS``
 * ``proxy``: ``address``, ``port`` (the HAR proxy the iPhone's Wi-Fi proxy must point to)
+* ``capture`` (every 3 s while recording): ``t``, ``video`` (frames, lastFrameAgoS, stalled),
+  ``proxy`` (connections, requests, clients, untrustedHosts; never URLs)
 * ``step``: ``name``, ``t`` (run seconds)
 * ``done``: ``resultsDir``
 * ``error``: ``message``
