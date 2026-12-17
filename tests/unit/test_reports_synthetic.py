@@ -320,20 +320,33 @@ def test_app_size_limit_checks_the_app_without_its_data() -> None:
     assert "Installed app size" in evaluate(r).failed
 
 
-def test_charging_run_shows_no_battery_line(tmp_path: Path) -> None:
+def test_usb_run_shows_no_battery_figures(tmp_path: Path) -> None:
+    import docx
+
     pkg = _package(tmp_path / "usb")
     result = json.loads((pkg / "result.json").read_text())
     result["report"]["App size"].update(appMb=40.0, dataMb=10.0)
     (pkg / "result.json").write_text(json.dumps(result))
     build_reports(pkg)
     html = (pkg / "report.html").read_text()
-    assert "Plus 10 MB of data and caches (50 MB on the phone in all)." in html
-    assert '<canvas id="chart-battery"' in html  # unplugged: the mAh line is drawn
+    # The report shows the split as a bar and three rows (summary.docx keeps the sentence).
+    assert 'class="size-split"' in html and "App, checked against the limits" in html
+    assert "<dd>10 MB</dd>" in html and "<dd>50 MB</dd>" in html
+    assert "Plus 10 MB of data and caches" not in html
+    # Measured (unplugged, or an imported BrowserStack run): battery figure, chart and column.
+    assert '<canvas id="chart-battery"' in html and "Total battery consumed" in html
+    assert ">Battery mAh</th>" in html and "Battery &amp; Power Usage" in html
 
+    # A USB run: battery drain not measured, so it is left out; Energy impact stays.
     result["conditions"]["charging"] = True
+    result["report"]["Battery"].update(consumedMah=None, consumedPct=None)
     (pkg / "result.json").write_text(json.dumps(result))
     build_reports(pkg)
     html = (pkg / "report.html").read_text()
     assert '<canvas id="chart-battery"' not in html
-    assert "Not measured: the phone was on USB power." in html
-    assert ">Battery mAh</th>" in html  # the table column stays, empty
+    assert "Total battery consumed" not in html and "Battery mAh" not in html
+    assert "Battery consumed" not in html  # nor its definition
+    assert "Power Usage" in html and "Battery &amp; Power Usage" not in html
+    assert "Energy impact (avg)" in html
+    text = "\n".join(p.text for p in docx.Document(str(pkg / "summary.docx")).paragraphs)
+    assert "Power Usage" in text and "battery consumed" not in text.lower()

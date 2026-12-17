@@ -127,11 +127,10 @@ def _chart_cards(ctx: ReportContext) -> list[dict[str, Any]]:
         empty = NOT_MEASURED
         if spec["id"] == "cpu":
             sub = f"% of CPU ({ctx.result.report.cpu.normalization})"
-        if spec["id"] == "battery" and ctx.result.conditions.charging:
-            # On USB the gauge shows the charger and the whole phone, not the app: its line would
-            # contradict the "not measured" beside it. The series stays in timeseries.csv.
+        if spec["id"] == "battery" and not ctx.battery_measured:
+            # On USB the gauge shows the charger and the whole phone, not the app: no chart (the
+            # template leaves the battery part out). The series stays in timeseries.csv.
             available = False
-            empty = "Not measured: the phone was on USB power. See Energy impact below."
         cards.append(
             {
                 **spec,
@@ -192,17 +191,17 @@ def _request_rows(ctx: ReportContext, start: datetime | None) -> list[dict[str, 
     return rows
 
 
-def _data_table(df: pd.DataFrame, bucket_s: int = 10, charging: bool = False) -> dict[str, Any]:
-    if charging and "battery_mah" in df.columns:
-        df = df.drop(columns="battery_mah")  # not valid on USB power: shown as "–"
+def _data_table(df: pd.DataFrame, bucket_s: int = 10, battery: bool = True) -> dict[str, Any]:
+    # Without a battery measurement (USB runs) the mAh column is left out, not shown empty.
+    columns = [c for c in TABLE_COLUMNS if battery or c[1] != "battery_mah"]
     if "elapsed_s" not in df.columns or df.empty:
-        return {"columns": [c[0] for c in TABLE_COLUMNS], "rows": []}
+        return {"columns": [c[0] for c in columns], "rows": []}
     secs = pd.to_numeric(df["elapsed_s"])
     groups = df.groupby((secs // bucket_s) * bucket_s)
     rows = []
     for start, g in groups:
         row: list[float | None] = [float(start)]
-        for _label, col, how in TABLE_COLUMNS:
+        for _label, col, how in columns:
             if col not in g.columns:
                 row.append(None)
                 continue
@@ -213,7 +212,7 @@ def _data_table(df: pd.DataFrame, bucket_s: int = 10, charging: bool = False) ->
                 v = float(getattr(values, how)())
                 row.append(None if math.isnan(v) else v)
         rows.append(row)
-    return {"columns": [c[0] for c in TABLE_COLUMNS], "rows": rows}
+    return {"columns": [c[0] for c in columns], "rows": rows}
 
 
 def _embedded_video(ctx: ReportContext) -> tuple[str, str]:
@@ -269,7 +268,7 @@ def render_html(ctx: ReportContext, embed_video: bool = True) -> str:
         video_type=video_type,
         heads=build_headlines(ctx),
         titles=TITLES,
-        table=_data_table(ctx.timeseries, charging=bool(ctx.result.conditions.charging)),
+        table=_data_table(ctx.timeseries, battery=ctx.battery_measured),
         availability=availability_rows(ctx),
         launch_status=launch_row.status if launch_row else "not_measured",
         start=start,

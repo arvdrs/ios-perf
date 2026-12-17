@@ -124,6 +124,22 @@ class ReportContext:
     network_text: list[str] = field(default_factory=list)
 
     @property
+    def battery_measured(self) -> bool:
+        """Battery drain was measured (phone unplugged, or an imported BrowserStack run).
+
+        Our runs are on USB, which always charges the iPhone, so the battery figure, its chart,
+        its table column and its definition are left out of the report then (decided
+        2026-12-17); Energy impact is the per-app power measure."""
+        return self.result.report.battery.consumedMah is not None
+
+    @property
+    def metric_definitions(self) -> tuple[tuple[str, str], ...]:
+        """The definitions shown in the report: only those of what it shows."""
+        if self.battery_measured:
+            return self.definitions
+        return tuple(d for d in self.definitions if d[0] != "Battery consumed")
+
+    @property
     def counts(self) -> dict[str, int]:
         c = {"pass": 0, "warn": 0, "fail": 0, "not_measured": 0}
         for row in self.audits:

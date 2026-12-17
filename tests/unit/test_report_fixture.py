@@ -53,14 +53,14 @@ def test_sections_in_order(html: str) -> None:
     # log), then the summary, limits and steps, then the diagnostic logs. Test conditions and
     # definitions are a window opened from the top bar, after the page.
     ids = ["header", "launch", "issues", "charts", "network", "conclusion", "limits", "steps",
-           "diagnostics", "conditions"]  # fmt: skip
+           "app-errors", "diagnostics", "conditions"]  # fmt: skip
     positions = [html.index(f'id="{i}"') for i in ids]
     assert positions == sorted(positions)
     assert 'id="comparison"' not in html
     nav = html[html.index('<nav aria-label="Sections">') : html.index("</nav>")]
-    hrefs = re.findall(r'href="#([a-z]+)"', nav)
+    hrefs = re.findall(r'href="#([a-z-]+)"', nav)
     assert hrefs == ["launch", "issues", "charts", "network", "conclusion", "limits", "steps",
-                     "diagnostics"]  # fmt: skip
+                     "app-errors", "diagnostics"]  # fmt: skip
     summary = html[html.index('id="conclusion"') : html.index('id="limits"')]
     assert "Observations" in summary and "Issues Detected" not in summary
     assert '<dialog id="conditions"' in html and 'id="conditions-open"' in html
@@ -107,7 +107,7 @@ def test_summary_docx(built: ReportContext) -> None:
     # The report's sections, in the report's order.
     headings = [p.text for p in d.paragraphs if p.style.name == "Heading 1"]
     assert headings == ["App Size and Launch", "Issues and Audits", "Test Results", "Network Logs",
-                        "Summary", "Results Against Limits", "Steps", "Diagnostic Logs",
+                        "Summary", "Results Against Limits", "Steps", "App Errors", "Diagnostic Logs",
                         "Test Conditions"]  # fmt: skip
     for sub in ("Issues Detected (5)", "Passed Audits (6)", "Not Measured (3)", "Observations",
                 "How the test behaved", "UI Rendering Performance", "Battery & Power Usage",

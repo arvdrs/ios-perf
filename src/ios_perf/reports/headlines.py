@@ -26,6 +26,7 @@ TITLES: dict[str, str] = {
     "devmem": "Device Memory",
     "temp": "Temperature",
     "battery": "Battery & Power Usage",
+    "power": "Power Usage",  # the same section without a battery figure (USB runs)
     "energy": "Energy Impact",
     "disk": "Disk Usage",
     "net_data": "Network Data Usage",
@@ -166,14 +167,18 @@ def build_headlines(ctx: ReportContext) -> dict[str, list[Headline]]:
             Headline("Max battery temperature", fmt_num(rep.thermal.maxC, 1, "°C")),
             Headline("Avg", fmt_num(rep.thermal.avgC, 1, "°C")),
         ],
-        "battery": [
-            Headline(
-                "Total battery consumed",
-                fmt_num(bat.consumedPct, 2, "%"),
-                d["Battery consumed"],
-                note=battery_note,
-            )
-        ],
+        "battery": (
+            [
+                Headline(
+                    "Total battery consumed",
+                    fmt_num(bat.consumedPct, 2, "%"),
+                    d["Battery consumed"],
+                    note=battery_note,
+                )
+            ]
+            if ctx.battery_measured
+            else []
+        ),
         "energy": [
             Headline(
                 "Energy impact (avg)",
@@ -227,15 +232,17 @@ def build_headlines(ctx: ReportContext) -> dict[str, list[Headline]]:
 def availability_rows(ctx: ReportContext) -> list[tuple[str, bool | str]]:
     """What the run captured, for the "Data captured" table."""
     a = ctx.result.availability
-    return [
+    rows: list[tuple[str, bool | str]] = [
         ("App launch timing", a.startup),
         ("Frames / FPS", a.frames),
         ("Network totals", a.network),
         ("HAR (requests)", a.har),
-        ("Battery", a.battery),
         ("Energy impact", a.energy),
         ("Video", a.video),
         ("Device log", a.syslog),
         ("Crash reports", a.crashlogs),
         ("Screen load time", a.pageLoad),
     ]
+    if ctx.battery_measured:
+        rows.insert(4, ("Battery", a.battery))
+    return rows

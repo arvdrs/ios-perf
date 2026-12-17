@@ -286,8 +286,10 @@ Missing values are empty, never 0 (0 means measured zero).
   `_ - . : / ( ) +`, ≤ 64 chars. `steps[].requests` stays empty until HAR capture (M7).
 - `battery_mah`: cumulative mAh consumed since the run started (BrowserStack's series is the same).
   Device-wide; negative while charging. A run that saw charging stores the series but reports
-  battery consumption as not measured, and the report draws no mAh chart for it (a note instead;
-  decided 2026-12-17: the gauge's line on USB contradicted the "not measured" beside it).
+  battery consumption as not measured. **Decided 2026-12-17:** a report without a battery
+  measurement (every USB run) leaves battery out entirely: no battery figure, mAh chart, mAh column,
+  "Data captured" row or definition; the section is "Power Usage" with Energy impact only
+  (`ReportContext.battery_measured`). Imported BrowserStack runs keep their battery figures.
 - `ctx_switches`: cumulative counter (last value in the second).
 - `cpu_pct` (our runs): sysmontap `cpuUsage`, **per-core** (100 = one core busy); `result.json`
   says `"normalization": "per-core"` and `device.cpu` gives the core count. Confirm vs BrowserStack in M9.
@@ -481,18 +483,22 @@ Sections, in order (ids in brackets). **Decided 2026-12-17:** the measurements c
 issues and audits right after the launch figures, then the summary (observations only), limits and
 steps, then the diagnostic logs; test conditions and definitions are a window.
 1. Header [header]: the cover: app, version, bundle ID, verdict and audit counts, device, iOS, date, duration, test name, mode
-2. App size and App launch [launch]: headline numbers, cold/warm samples, p50/p90
+2. App size and App launch [launch]: headline numbers, cold/warm samples, p50/p90; the app size
+   card shows the app / data-and-caches split as a bar and three rows
 3. Issues and audits [issues]: Issues Detected (top issues in plain language), Passed Audits, Not Measured
 4. Metric sections [charts], each with headline numbers (coloured by threshold status, ⓘ = definition)
    and its chart with step markers: UI rendering (FPS + slow frames/s), memory, CPU, device memory,
-   temperature, battery & power (battery mAh + energy impact), disk, network data
-5. Network logs [network]: totals, searchable / sortable / paged request list (errors only, type filter,
-   raw HAR download), busiest hosts
+   temperature, power (energy impact; battery mAh only when measured), disk, network data
+5. Network logs [network]: totals, a bulleted summary (status split and timings, slowest requests,
+   busiest hosts), searchable / sortable / paged request list (errors only, type filter, raw HAR
+   download), busiest hosts table
 6. Summary [conclusion]: Observations (the narrative lines), with "How the test behaved" folded under it
 7. Results against limits [limits] (threshold table with status colours)
 8. Per-step table [steps]: duration, CPU p90, memory peak, FPS (active), slow frames, frozen/hangs, network, energy, requests, load time
 9. (When a baseline is given) comparison table with deltas [comparison]
-10. Diagnostic logs [diagnostics]: app errors from syslog (deduplicated), crash reports, log downloads
+10. App errors [app-errors]: the app's error lines from the device log, deduplicated, with seek times
+11. Diagnostic logs [diagnostics]: log summary, most repeated errors (all processes), crash reports,
+   log downloads
 - Test conditions and metric definitions [conditions]: not a section but a window (`<dialog>`) opened
   by the "Test conditions" button in the top bar (or a `#conditions` link); printed as the last page.
 

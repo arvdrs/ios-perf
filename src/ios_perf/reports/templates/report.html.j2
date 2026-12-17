@@ -161,7 +161,7 @@ main { min-width: 0; }
 .cover { padding-bottom: 8px; }
 .eyebrow { font-size: 12px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent-ink); margin-bottom: 8px; }
 .cover .id { font-size: 13px; color: var(--ink-3); margin-top: 4px; font-family: var(--mono); }
-.facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(176px, 1fr)); gap: 16px 24px; margin: 24px 0 0;
+.facts { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 16px 24px; margin: 24px 0 0;
   padding: 16px 0 0; border-top: 1px solid var(--ring); }
 .facts div { min-width: 0; }
 .facts dt { font-size: 12px; color: var(--ink-3); }
@@ -196,12 +196,21 @@ main { min-width: 0; }
 .issue-list li::before { content: counter(issue); font-size: 12px; font-weight: 600; color: var(--ink-2);
   background: var(--pill); width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; }
 .none-found { display: flex; align-items: center; gap: 8px; font-weight: 600; color: var(--good-ink); }
-.overview { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.overview { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 16px; }
 .overview .card { margin: 0; }
 .row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 16px; }
 .row > div { display: flex; flex-direction: column; }
 .row > div > .card { flex: 1; }
-.row.top > div > .card { flex: none; }
+.row.top > div > .card { display: flex; flex-direction: column; }
+.size-split { margin-top: auto; }
+.size-bar { display: flex; height: 8px; border-radius: 4px; overflow: hidden; background: var(--grid); margin: 8px 0 16px; }
+.size-bar i { display: block; height: 100%; }
+.size-kv { display: grid; grid-template-columns: 1fr auto; margin: 0; font-size: 13px; }
+.size-kv dt, .size-kv dd { padding: 8px 0; border-bottom: 1px solid var(--grid); margin: 0; }
+.size-kv dt { color: var(--ink-2); display: flex; align-items: center; gap: 8px; }
+.size-kv dt i { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.size-kv dd { text-align: right; font-variant-numeric: tabular-nums; font-weight: 500; }
+.size-kv > :nth-last-child(-n+2) { border-bottom: 0; font-weight: 600; color: var(--ink); }
 .row > div > h2.sec:first-child { margin-top: 40px; }
 .stats { display: flex; flex-wrap: wrap; gap: 16px 40px; margin-bottom: 16px; }
 .stat .label { font-size: 12px; color: var(--ink-2); }
@@ -227,6 +236,7 @@ main { min-width: 0; }
 .text-list { margin: 0; padding-left: 20px; }
 .text-list li { margin-bottom: 4px; }
 .text-list li::marker { color: var(--ink-3); }
+.net-summary { margin-bottom: 16px; }
 
 /* Tables */
 table { width: 100%; border-collapse: collapse; font-size: 13px; }
@@ -337,6 +347,9 @@ dl.kv > :nth-last-child(-n+2) { border-bottom: 0; }
 .foot { margin-top: 40px; padding-top: 16px; border-top: 1px solid var(--ring); font-size: 12px; color: var(--ink-3);
   display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
 
+@media (max-width: 1240px) {
+  .facts { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
 @media (max-width: 1000px) {
   .layout { grid-template-columns: 1fr; }
   .side { position: static; height: 420px; max-width: 240px; margin: 0 auto; }
@@ -377,7 +390,7 @@ try { var t = localStorage.getItem("ios-perf-theme"); if (t === "light" || t ===
     <a href="#launch">Launch</a><a href="#issues">Issues</a><a href="#charts">Metrics</a><a href="#network">Network</a>
     <a href="#conclusion">Summary</a><a href="#limits">Limits</a><a href="#steps">Steps</a>
     {%- if ctx.comparison %}<a href="#comparison">Comparison</a>{% endif %}
-    <a href="#diagnostics">Diagnostics</a>
+    <a href="#app-errors">App errors</a><a href="#diagnostics">Diagnostics</a>
   </nav>
   <button type="button" class="conditions-open" id="conditions-open" aria-haspopup="dialog">Test conditions</button>
   <button type="button" class="theme-toggle" id="theme-toggle" hidden></button>
@@ -439,9 +452,26 @@ try { var t = localStorage.getItem("ios-perf-theme"); if (t === "light" || t ===
   <div class="row top">
     <div>
       <h2 class="sec">{{ titles.app_size }}</h2>
+      {% set size = rep.app_size %}
+      {% set split = size.appMb is not none and size.dataMb is not none %}
       <div class="card"><div class="stats">
-        {{ stats("app_size") }}
-      </div></div>
+        {#- With the split shown below, the headline's "plus … of data" note would repeat it. -#}
+        {% for h in heads["app_size"] %}{{ stat(h.label, h.value, h.tip, h.key, "" if split else h.note) }}{% endfor %}
+      </div>
+      {% if split %}
+      {% set total = size.appMb + size.dataMb %}
+      <div class="size-split">
+        <div class="size-bar" role="img" aria-label="App {{ size.appMb | num(2, 'MB') }}, data and caches {{ size.dataMb | num(2, 'MB') }}">
+          <i style="width:{{ (100 * size.appMb / total) | round(1) if total else 0 }}%; background:var(--series-1)"></i><i style="flex:1; background:var(--series-4)"></i>
+        </div>
+        <dl class="size-kv">
+          <dt><i style="background:var(--series-1)"></i>App, checked against the limits</dt><dd>{{ size.appMb | num(2, "MB") }}</dd>
+          <dt><i style="background:var(--series-4)"></i>Data and caches (grows with use)</dt><dd>{{ size.dataMb | num(2, "MB") }}</dd>
+          <dt>On the phone in all</dt><dd>{{ (size.installedMb if size.installedMb is not none else total) | num(2, "MB") }}</dd>
+        </dl>
+      </div>
+      {% endif %}
+      </div>
     </div>
     <div>
       <h2 class="sec">{{ titles.launch }}</h2>
@@ -543,15 +573,18 @@ try { var t = localStorage.getItem("ios-perf-theme"); if (t === "light" || t ===
     </div>
   </div>
 
-  <h2 class="sec">{{ titles.battery }}</h2>
+  {# Battery drain only when it was measured (never on USB, which always charges the phone). #}
+  <h2 class="sec">{{ titles.battery if ctx.battery_measured else titles.power }}</h2>
   <div class="card">
+    {% if ctx.battery_measured %}
     <div class="split">
       <div class="stats">
         {{ stats("battery") }}
       </div>
       {{ chart("battery") }}
     </div>
-    <div class="split" style="margin-top:24px; padding-top:24px; border-top:1px solid var(--grid)">
+    {% endif %}
+    <div class="split"{% if ctx.battery_measured %} style="margin-top:24px; padding-top:24px; border-top:1px solid var(--grid)"{% endif %}>
       <div class="stats">
         {{ stats("energy") }}
       </div>
@@ -600,7 +633,10 @@ try { var t = localStorage.getItem("ios-perf-theme"); if (t === "light" || t ===
     <div class="stats">
       {{ stats("network") }}
     </div>
-    {% for line in ctx.network_text %}<p class="muted">{{ line }}</p>{% endfor %}
+    {% if ctx.network_text %}
+    <div class="card-title">Summary</div>
+    <ul class="text-list net-summary">{% for line in ctx.network_text %}<li>{{ line }}</li>{% endfor %}</ul>
+    {% endif %}
     {% if n %}
     <div class="toolbar">
       <input type="search" id="net-search" placeholder="Search in logs" aria-label="Search requests">
@@ -722,7 +758,25 @@ try { var t = localStorage.getItem("ios-perf-theme"); if (t === "light" || t ===
 </section>
 {% endif %}
 
-<!-- 10. Diagnostics -->
+<!-- 10. App errors: the app's own error lines, deduplicated -->
+{% set d = ctx.diagnostics %}
+<section id="app-errors">
+  <h2 class="sec">App Errors</h2>
+  <div class="card">
+    {% if d.app_errors %}
+    <p class="muted small" style="margin:0 0 12px">Error lines the app wrote to the device log, each message counted once. Click a time to jump the video there.</p>
+    <div class="boxed scroll"><table><thead><tr><th>Message</th><th class="n">Count</th><th class="n">First at</th></tr></thead><tbody>
+    {% for e in d.app_errors %}<tr><td class="url">{{ e.message }}</td><td class="n">{{ e.count }}</td><td class="n"><button type="button" class="seek" data-t="{{ e.first_s }}">{{ e.first_s | clock }}</button></td></tr>{% endfor %}
+    </tbody></table></div>
+    {% elif r.availability.syslog %}
+    <div class="none-found"><span class="chip good"><i aria-hidden="true"></i>None</span> The app wrote no error lines to the device log.</div>
+    {% else %}
+    <p class="nm" style="margin:0">Not collected: the device log was off for this run.</p>
+    {% endif %}
+  </div>
+</section>
+
+<!-- 11. Diagnostics -->
 <section id="diagnostics">
   <h2 class="sec">Diagnostic Logs</h2>
   <div class="card">
@@ -733,12 +787,6 @@ try { var t = localStorage.getItem("ios-perf-theme"); if (t === "light" || t ===
       {% if r.artifacts.timeseries %}<a class="btn" href="{{ r.artifacts.timeseries }}" download>Download timeseries (.csv)</a>{% endif %}
     </div>
     {% set d = ctx.diagnostics %}
-    {% if d.app_errors %}
-    <h3>App errors (deduplicated)</h3>
-    <div class="boxed scroll"><table><thead><tr><th>Message</th><th class="n">Count</th><th class="n">First at</th></tr></thead><tbody>
-    {% for e in d.app_errors %}<tr><td class="url">{{ e.message }}</td><td class="n">{{ e.count }}</td><td class="n"><button type="button" class="seek" data-t="{{ e.first_s }}">{{ e.first_s | clock }}</button></td></tr>{% endfor %}
-    </tbody></table></div>
-    {% endif %}
     {% if d.top_errors %}
     <details>
       <summary>Most repeated errors, all processes</summary>
@@ -789,7 +837,7 @@ try { var t = localStorage.getItem("ios-perf-theme"); if (t === "light" || t ===
       </dl>
     </div>
     <h3>Metric definitions</h3>
-    <dl class="defs">{% for term, text in ctx.definitions %}<dt>{{ term }}</dt><dd>{{ text }}</dd>{% endfor %}</dl>
+    <dl class="defs">{% for term, text in ctx.metric_definitions %}<dt>{{ term }}</dt><dd>{{ text }}</dd>{% endfor %}</dl>
   </div>
 </dialog>
 

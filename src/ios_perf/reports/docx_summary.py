@@ -3,8 +3,8 @@
 Sections follow ``report.html``: title and run line, App Size and Launch, Issues and Audits (Issues
 Detected, Passed Audits, Not Measured), Test Results (every metric section with the report's
 headline numbers), Network Logs, Summary (Observations, How the test behaved), Results Against
-Limits, Steps, the baseline comparison when there is one, Diagnostic Logs, and last Test Conditions
-and definitions (a window in the report, an appendix here).
+Limits, Steps, the baseline comparison when there is one, App Errors, Diagnostic Logs, and last
+Test Conditions and definitions (a window in the report, an appendix here).
 
 Headline numbers come from :mod:`ios_perf.reports.headlines` and wording from
 :mod:`ios_perf.reports.narrative`, the same as the HTML, so the two files agree. Charts and the
@@ -218,7 +218,7 @@ def _section(
     audit: dict[str, AuditRow],
 ) -> None:
     doc.add_heading(TITLES[key], level=2)
-    for h in heads[key]:
+    for h in heads.get(key, []):
         _stat(doc, h, audit)
 
 
@@ -388,8 +388,10 @@ def build_docx(ctx: ReportContext) -> DocumentType:
     # 4. The metric sections
     doc.add_heading("Test Results", level=1)
     _muted(doc, "Charts over time, synced to the run's video, are in report.html.")
-    for key in ("frames", "memory", "cpu", "devmem", "temp", "battery"):
+    for key in ("frames", "memory", "cpu", "devmem", "temp"):
         _section(doc, key, heads, audit)
+    # Battery drain only when measured (never on USB); Energy impact always.
+    _section(doc, "battery" if ctx.battery_measured else "power", heads, audit)
     for hl in heads["energy"]:
         _stat(doc, hl, audit)
     for key in ("disk", "net_data"):
@@ -531,12 +533,11 @@ def build_docx(ctx: ReportContext) -> DocumentType:
             numeric={1, 2, 3},
             widths=[5.5, 3, 3, 2.5, 3],
         )
-    # 10. Diagnostic logs
-    doc.add_heading("Diagnostic Logs", level=1)
-    _bullets(doc, ctx.diagnostics_text)
+    # 10. App errors, a section of their own
     d = ctx.diagnostics
+    doc.add_heading("App Errors", level=1)
     if d.app_errors:
-        doc.add_heading("App errors (deduplicated)", level=2)
+        _muted(doc, "Error lines the app wrote to the device log, each message counted once.")
         _table(
             doc,
             ["Message", "Count", "First at"],
@@ -545,6 +546,14 @@ def build_docx(ctx: ReportContext) -> DocumentType:
             size=8,
             widths=[12.5, 2, 2.5],
         )
+    elif r.availability.syslog:
+        doc.add_paragraph("The app wrote no error lines to the device log.")
+    else:
+        _muted(doc, "Not collected: the device log was off for this run.")
+
+    # 11. Diagnostic logs
+    doc.add_heading("Diagnostic Logs", level=1)
+    _bullets(doc, ctx.diagnostics_text)
     if d.top_errors:
         doc.add_heading("Most repeated errors, all processes", level=2)
         _table(
@@ -572,7 +581,7 @@ def build_docx(ctx: ReportContext) -> DocumentType:
     else:
         _muted(doc, "Not collected.")
 
-    # 11. Test conditions and definitions: a window in the report, an appendix here
+    # 12. Test conditions and definitions: a window in the report, an appendix here
     doc.add_heading("Test Conditions", level=1)
     cond = r.conditions
     dev = r.device
@@ -606,7 +615,7 @@ def build_docx(ctx: ReportContext) -> DocumentType:
         widths=[6, 4],
     )
     doc.add_heading("Metric definitions", level=2)
-    for term, text in ctx.definitions:
+    for term, text in ctx.metric_definitions:
         p = doc.add_paragraph()
         p.paragraph_format.space_after = Pt(3)
         p.add_run(f"{term}: ").bold = True
