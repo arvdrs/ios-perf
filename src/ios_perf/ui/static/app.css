@@ -398,6 +398,9 @@ label.field > span, .field-label {
 .workspace > * { min-width: 0; }
 .stage-alert, .stage-checks .check { overflow-wrap: anywhere; }
 .panel { position: relative; z-index: 1; }
+.panel-step:not(:empty) { padding: 12px 16px; border-bottom: 1px solid var(--line); }
+.panel-step .hint { margin-top: 4px; }
+.panel-step .step-row { margin-bottom: 0; }
 .stage-alerts:not(:empty) { margin: -8px 0 16px; }
 .stage-alert { display: flex; gap: 12px; align-items: flex-start; padding: 12px 16px;
   border-radius: 10px; background: rgba(217, 119, 6, 0.18); border: 1px solid rgba(245, 158, 11, 0.6);

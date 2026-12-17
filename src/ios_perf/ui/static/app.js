@@ -858,6 +858,7 @@ function renderSession() {
           }, short)))),
       h("aside", { class: "panel", "aria-label": "Session panel" },
         h("div", { class: "panel-head" }, h("h2", { id: "panel-title" }), h("span", { id: "panel-extra" })),
+        h("div", { class: "panel-step", id: "panel-step" }),
         h("div", { class: "panel-body", id: "panel-body" })))));
   updateSession(null, true);
 }
@@ -970,6 +971,7 @@ function updateSession(prev, full = false) {
 
   renderRunChecks(s);
   renderWarnings(s);
+  renderStepBar();
   if (full || !prev || prev.phase !== s.phase || prev.steps.length !== s.steps.length
       || prev.launches.length !== s.launches.length || S.tab === "log" || S.tab === "details"
       || (S.tab === "network" && JSON.stringify(prev.capture) !== JSON.stringify(s.capture))) {
@@ -1056,7 +1058,37 @@ async function markStep(name) {
   }
 }
 
+/**
+ * While a test runs, the step box stays at the top of the panel on every tab (Network, Log, …),
+ * so marking a step never depends on which tab is open. On the Steps tab the tab has its own.
+ * Redrawn only when what it shows changes, so a half-typed name is kept.
+ */
+function renderStepBar() {
+  const s = S.session;
+  const bar = document.getElementById("panel-step");
+  if (!bar) return;
+  const show = s && s.active && S.tab !== "steps";
+  const recording = show && s.phase === "recording";
+  const sig = show ? [S.tab, recording, s.nextStep || ""].join("|") : "";
+  if (bar.dataset.sig === sig) return;
+  bar.dataset.sig = sig;
+  if (!show) { replace(bar); return; }
+  const input = h("input", { class: "input", placeholder: "Step name, e.g. login", "aria-label": "Step name",
+    disabled: recording ? null : true, maxlength: "64",
+    onkeydown: async (e) => { if (e.key === "Enter" && await markStep(input.value)) input.value = ""; } });
+  replace(bar,
+    h("div", { class: "step-row" }, input,
+      h("button", { class: "btn btn-primary", disabled: recording ? null : true,
+        onclick: async () => { if (await markStep(input.value)) input.value = ""; } }, "Start step")),
+    recording && s.nextStep
+      ? h("button", { class: "btn btn-sm btn-block", style: "margin-top:8px",
+          onclick: (e) => { e.target.disabled = true; markStep(s.nextStep); } }, icon("flag"), `Start “${s.nextStep}”`)
+      : null,
+    recording ? null : h("div", { class: "hint" }, "Steps can be marked once recording starts."));
+}
+
 function renderPanel() {
+  renderStepBar();
   const s = S.session;
   const body = document.getElementById("panel-body");
   if (!s || !body) return;
