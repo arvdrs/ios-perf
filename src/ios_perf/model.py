@@ -123,7 +123,17 @@ class Conditions(_Model):
 
 
 class AppSize(_Model):
+    #: Everything the app takes on the phone: the app plus its data (BrowserStack's figure).
     installedMb: float | None = None
+    #: The app as installed (bundle, frameworks, resources), without the data it saved.
+    appMb: float | None = None
+    #: The app's documents, caches and other saved data; grows with use.
+    dataMb: float | None = None
+
+    def checked_mb(self) -> float | None:
+        """The size the limit checks: the app alone when known (decided 2026-12-17), else the
+        whole installed size (imported BrowserStack runs, older runs)."""
+        return self.appMb if self.appMb is not None else self.installedMb
 
 
 class LaunchSeries(_Model):

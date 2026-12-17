@@ -89,7 +89,8 @@ def run_summary(folder: Path) -> dict[str, Any] | None:
             "coldP50": _get(report, "App Startup Time", "cold", "p50"),
             "warmP50": _get(report, "App Startup Time", "warm", "p50"),
             "requests": _get(report, "Network", "requests"),
-            "appSizeMb": _get(report, "App size", "installedMb"),
+            "appSizeMb": _get(report, "App size", "appMb")
+            or _get(report, "App size", "installedMb"),
         },
         "steps": len(data.get("steps") or []),
         "problems": capture_problems(folder),

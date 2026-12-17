@@ -300,3 +300,32 @@ def test_summary_docx_follows_the_report(tmp_path: Path) -> None:
     assert status["App launch time"].font.color.rgb is not None
     cells = "".join(c.text for t in d.tables for row in t.rows for c in row.cells)
     assert "token=" not in cells
+
+
+def test_app_size_limit_checks_the_app_without_its_data() -> None:
+    r = Result(name="x", threshold=default_thresholds())
+    r.report.app_size.installedMb = 301.79  # BrowserStack-style total
+    r.report.app_size.appMb = 123.35  # warn 100, error 150
+    r.report.app_size.dataMb = 178.44
+    assert "Installed app size" in evaluate(r).warned
+    r.report.app_size.appMb = None  # imported or older runs: the total, as before
+    assert "Installed app size" in evaluate(r).failed
+
+
+def test_charging_run_shows_no_battery_line(tmp_path: Path) -> None:
+    pkg = _package(tmp_path / "usb")
+    result = json.loads((pkg / "result.json").read_text())
+    result["report"]["App size"].update(appMb=40.0, dataMb=10.0)
+    (pkg / "result.json").write_text(json.dumps(result))
+    build_reports(pkg)
+    html = (pkg / "report.html").read_text()
+    assert "Plus 10 MB of data and caches (50 MB on the phone in all)." in html
+    assert '<canvas id="chart-battery"' in html  # unplugged: the mAh line is drawn
+
+    result["conditions"]["charging"] = True
+    (pkg / "result.json").write_text(json.dumps(result))
+    build_reports(pkg)
+    html = (pkg / "report.html").read_text()
+    assert '<canvas id="chart-battery"' not in html
+    assert "Not measured: the phone was on USB power." in html
+    assert ">Battery mAh</th>" in html  # the table column stays, empty

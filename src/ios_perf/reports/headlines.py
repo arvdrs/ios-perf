@@ -83,6 +83,13 @@ def build_headlines(ctx: ReportContext) -> dict[str, list[Headline]]:
             f"{fr.frozenFrames} frozen, {fr.hangs or 0} hangs, "
             f"while dragging for {fmt_num(fr.dragSeconds, 1, 's')}"
         )
+    size = rep.app_size
+    size_note = ""
+    if size.appMb is not None and size.dataMb is not None:
+        size_note = (
+            f"Plus {fmt_num(size.dataMb, 2, 'MB')} of data and caches "
+            f"({fmt_num(size.installedMb, 2, 'MB')} on the phone in all)."
+        )
     battery_note = ""
     if bat.consumedMah is not None:
         battery_note = fmt_num(bat.consumedMah, 2, "mAh")
@@ -99,9 +106,15 @@ def build_headlines(ctx: ReportContext) -> dict[str, list[Headline]]:
         "app_size": [
             Headline(
                 "Installed app size",
-                fmt_num(rep.app_size.installedMb, 2, "MB"),
-                "App bundle plus its data on the phone, from the install service.",
+                fmt_num(size.checked_mb(), 2, "MB"),
+                (
+                    "The app as installed (code, frameworks, resources), from the install service; "
+                    "the data it saved on the phone is shown apart, as it grows with use."
+                    if size.appMb is not None
+                    else "App bundle plus its data on the phone, from the install service."
+                ),
                 "appSizeMb",
+                size_note,
             )
         ],
         "launch": [

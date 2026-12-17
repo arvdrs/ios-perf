@@ -124,12 +124,19 @@ def _chart_cards(ctx: ReportContext) -> list[dict[str, Any]]:
     for spec in CHART_SPECS:
         available = any(ctx.chart.get(s["key"]) for s in spec["series"])
         sub = spec.get("sub", spec["unit"])
+        empty = NOT_MEASURED
         if spec["id"] == "cpu":
             sub = f"% of CPU ({ctx.result.report.cpu.normalization})"
+        if spec["id"] == "battery" and ctx.result.conditions.charging:
+            # On USB the gauge shows the charger and the whole phone, not the app: its line would
+            # contradict the "not measured" beside it. The series stays in timeseries.csv.
+            available = False
+            empty = "Not measured: the phone was on USB power. See Energy impact below."
         cards.append(
             {
                 **spec,
                 "sub": sub,
+                "empty": empty,
                 "available": available,
                 "legend": spec["series"],
                 # Bridge short sampling gaps; slow sensors (battery, temperature) sample ~2 s.
@@ -185,7 +192,9 @@ def _request_rows(ctx: ReportContext, start: datetime | None) -> list[dict[str, 
     return rows
 
 
-def _data_table(df: pd.DataFrame, bucket_s: int = 10) -> dict[str, Any]:
+def _data_table(df: pd.DataFrame, bucket_s: int = 10, charging: bool = False) -> dict[str, Any]:
+    if charging and "battery_mah" in df.columns:
+        df = df.drop(columns="battery_mah")  # not valid on USB power: shown as "–"
     if "elapsed_s" not in df.columns or df.empty:
         return {"columns": [c[0] for c in TABLE_COLUMNS], "rows": []}
     secs = pd.to_numeric(df["elapsed_s"])
@@ -260,7 +269,7 @@ def render_html(ctx: ReportContext, embed_video: bool = True) -> str:
         video_type=video_type,
         heads=build_headlines(ctx),
         titles=TITLES,
-        table=_data_table(ctx.timeseries),
+        table=_data_table(ctx.timeseries, charging=bool(ctx.result.conditions.charging)),
         availability=availability_rows(ctx),
         launch_status=launch_row.status if launch_row else "not_measured",
         start=start,

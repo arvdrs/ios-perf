@@ -169,6 +169,8 @@ class AppInfo:
     build: str | None
     executable: str | None
     installed_mb: float | None  # static + dynamic disk usage, decimal MB; None for system apps
+    app_mb: float | None = None  # static: the app bundle as installed (what the size limit checks)
+    data_mb: float | None = None  # dynamic: the app's documents, caches and other saved data
 
 
 async def app_info(lockdown: Any, bundle_id: str) -> AppInfo | None:
@@ -183,6 +185,8 @@ async def app_info(lockdown: Any, bundle_id: str) -> AppInfo | None:
         return None
     static, dynamic = app.get("StaticDiskUsage"), app.get("DynamicDiskUsage")
     size = None if static is None else round((int(static) + int(dynamic or 0)) / 1e6, 2)
+    app_mb = None if static is None else round(int(static) / 1e6, 2)
+    data_mb = None if dynamic is None else round(int(dynamic) / 1e6, 2)
     return AppInfo(
         bundle_id=bundle_id,
         name=app.get("CFBundleDisplayName") or app.get("CFBundleName"),
@@ -190,6 +194,8 @@ async def app_info(lockdown: Any, bundle_id: str) -> AppInfo | None:
         build=app.get("CFBundleVersion"),
         executable=app.get("CFBundleExecutable"),
         installed_mb=size,
+        app_mb=app_mb,
+        data_mb=data_mb,
     )
 
 

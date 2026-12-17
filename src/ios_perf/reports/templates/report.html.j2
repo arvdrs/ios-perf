@@ -40,7 +40,7 @@
     <div class="canvas-wrap{% if tall %} tall{% endif %}"><canvas id="chart-{{ c.id }}" role="img" aria-label="{{ c.sub }} over run time"></canvas></div>
     <div class="legend">{% for l in c.legend %}<span><i style="background:var({{ l.var }})"></i>{{ l.label }}</span>{% endfor %}</div>
     {% else %}
-    <div class="empty{% if tall %} tall{% endif %}">Not measured</div>
+    <div class="empty{% if tall %} tall{% endif %}">{{ c.empty }}</div>
     {% endif %}
   </div>
 {%- endmacro -%}

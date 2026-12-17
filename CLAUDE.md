@@ -61,7 +61,7 @@ to them with **pymobiledevice3** (open source, works on macOS, Linux and Windows
 | API calls, response times, HAR | **mitmproxy** (`mitmdump --set hardump`) on the host's LAN address, port 8080; iPhone Wi-Fi proxy + trusted CA | Needs a build without certificate pinning. Device-wide: includes iOS and other apps' traffic. `network.har` is sanitized before it is kept: credential headers, cookies, secret-named or token-like query values (also in Location/Referer) redacted, bodies removed. No requests → `har` not measured, with the reason from the proxy's connection log. Our addon `capture/mitm_flows.py` (`-s`) writes connections, TLS accept/refuse and requests (client, scheme, host, status; never URLs) to a live event file (`IOS_PERF_PROXY_EVENTS`): mitmdump's own log is block-buffered in a file (the Homebrew binary ignores `PYTHONUNBUFFERED`), so it cannot be followed live (found 2026-12-17). Apple's own hosts always refuse the proxy (pinned) and are left out of problem messages |
 | Battery mAh, capacity, current, voltage, temperature | Diagnostics service, battery registry | Phone must **not** be charging during a run |
 | Energy impact per app (CPU, GPU, display, network, location, overhead) | DVT Energy gauge (`com.apple.xcode.debug-gauge-data-providers.Energy`, Xcode's Energy Impact), per PID, polled 1/s | **Decided 2026-12-15** as the per-app power measure (BrowserStack's "Application Battery" mAh is an undisclosed estimate). A unitless score, **not mAh**; valid while charging. First sample of a gauge (age 0) is a warm-up and dropped |
-| App size | Installation proxy (static + dynamic disk usage) | |
+| App size | Installation proxy (static + dynamic disk usage) | **Decided 2026-12-17:** the size limit checks the app alone (static: `App size.appMb`); its saved data and caches (dynamic, `dataMb`) are shown beside it, as they grow with use. `installedMb` stays the total (BrowserStack's figure, used for imported runs) |
 | Launch / kill app, cold / warm launch time | DVT process control + iOS's own launch signposts (`com.apple.app_launch_measurement`, via the DVT activity-trace tap, filtered on the device) | Repeat 3 to 5 times (default 5) |
 | Video | DVT screenshot (full PNG, ~0.8 s each) on 2 staggered channels → ffmpeg (libx264, 960 px high, 5 fps constant timeline) | ≈ 2.7–6 captured fps; each frame is held until the next, so video time = run time from `videoOffsetS`; actual fps in `capture.json`. The iPhone's screenshot service can hang (seen 2026-12-16; restart the phone): 15 s limit per shot, `doctor` checks one, the UI warns live |
 | Device logs | **os_trace relay** (structured; the plain syslog relay went silent on iOS 27.2.1) | Kept: non-Debug lines from the app's PID/executable or naming its bundle ID; written in syslog text format |
@@ -286,7 +286,8 @@ Missing values are empty, never 0 (0 means measured zero).
   `_ - . : / ( ) +`, ≤ 64 chars. `steps[].requests` stays empty until HAR capture (M7).
 - `battery_mah`: cumulative mAh consumed since the run started (BrowserStack's series is the same).
   Device-wide; negative while charging. A run that saw charging stores the series but reports
-  battery consumption as not measured.
+  battery consumption as not measured, and the report draws no mAh chart for it (a note instead;
+  decided 2026-12-17: the gauge's line on USB contradicted the "not measured" beside it).
 - `ctx_switches`: cumulative counter (last value in the second).
 - `cpu_pct` (our runs): sysmontap `cpuUsage`, **per-core** (100 = one core busy); `result.json`
   says `"normalization": "per-core"` and `device.cpu` gives the core count. Confirm vs BrowserStack in M9.

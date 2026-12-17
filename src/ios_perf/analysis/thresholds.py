@@ -23,7 +23,7 @@ def _screen_load(r: Result) -> float | None:
 #: Threshold key -> function returning the measured value (None when not measured).
 METRIC_VALUES: dict[str, ValueGetter] = {
     "appLaunchTimeMs": lambda r: r.report.app_startup_time.cold.p50,
-    "appSizeMb": lambda r: r.report.app_size.installedMb,
+    "appSizeMb": lambda r: r.report.app_size.checked_mb(),
     "slowFramePct": lambda r: r.report.frames.slowFramePct,
     "frozenFramePct": lambda r: r.report.frames.frozenFramePct,
     "cpuAvgPct": lambda r: r.report.cpu.avg,

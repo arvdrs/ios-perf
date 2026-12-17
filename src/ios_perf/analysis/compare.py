@@ -26,7 +26,7 @@ class _Metric:
 METRICS: tuple[_Metric, ...] = (
     _Metric("Cold start p50", "ms", "lower", lambda r: r.report.app_startup_time.cold.p50),
     _Metric("Warm start p50", "ms", "lower", lambda r: r.report.app_startup_time.warm.p50),
-    _Metric("Installed app size", "MB", "lower", lambda r: r.report.app_size.installedMb),
+    _Metric("Installed app size", "MB", "lower", lambda r: r.report.app_size.checked_mb()),
     _Metric("Avg CPU", "%", "lower", lambda r: r.report.cpu.avg),
     _Metric("CPU p90", "%", "lower", lambda r: r.report.cpu.p90),
     _Metric("Avg memory (footprint)", "MB", "lower", lambda r: r.report.memory.footprintMb.avg),

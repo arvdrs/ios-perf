@@ -93,6 +93,8 @@ def build_result(
 ) -> Result:
     report = report_from_timeseries(df, memory_window_s)
     report.app_size.installedMb = capture.app.installed_mb
+    report.app_size.appMb = capture.app.app_mb
+    report.app_size.dataMb = capture.app.data_mb
     if capture.launches is not None:
         report.app_startup_time.cold = capture.launches.series(LaunchKind.COLD)
         report.app_startup_time.warm = capture.launches.series(LaunchKind.WARM)
