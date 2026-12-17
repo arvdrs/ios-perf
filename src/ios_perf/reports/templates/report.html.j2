@@ -947,9 +947,28 @@ try { var t = localStorage.getItem("ios-perf-theme"); if (t === "light" || t ===
       if (active && active.length) vline(ctx, area, active[0].element.x, css("--axis"), 1);
     }
   };
-  function points(key) {
-    var ys = D.chart[key] || [];
-    return D.chart.t.map(function (x, i) { return { x: x, y: ys[i] === undefined ? null : ys[i] }; });
+  // A series' points. Empty seconds stay gaps, except a short run (neighbours at most `span` s
+  // apart) whose line is drawn straight across, as BrowserStack's charts join samples taken
+  // 0.7-2 s apart. Those points are marked `bridged`: the tooltip says "no sample", and the
+  // data and statistics never use them. (Chart.js's own numeric spanGaps still splits at nulls.)
+  function points(key, span) {
+    var ys = D.chart[key] || [], ts = D.chart.t;
+    var out = ts.map(function (x, i) { return { x: x, y: ys[i] === undefined ? null : ys[i] }; });
+    if (!span) return out;
+    for (var i = 1; i < out.length; i++) {
+      if (out[i].y !== null || out[i - 1].y === null) continue;
+      var j = i;
+      while (j < out.length && out[j].y === null) j++;
+      if (j < out.length && out[j].x - out[i - 1].x <= span) {
+        var a = out[i - 1], b = out[j];
+        for (var k = i; k < j; k++) {
+          out[k].y = a.y + (b.y - a.y) * (out[k].x - a.x) / (b.x - a.x);
+          out[k].bridged = true;
+        }
+      }
+      i = j;
+    }
+    return out;
   }
   function make(spec) {
     var el = document.getElementById("chart-" + spec.id);
@@ -961,13 +980,13 @@ try { var t = localStorage.getItem("ios-perf-theme"); if (t === "light" || t ===
           // One series: a soft area under the line; several: lines only, so they stay readable.
           var area = spec.series.length === 1;
           return {
-            label: s.label, data: points(s.key), unit: spec.unit,
+            label: s.label, data: points(s.key, spec.spanGaps), unit: spec.unit,
             borderColor: css(s.var), backgroundColor: area ? alpha(css(s.var), 0.1) : css(s.var),
             colorVar: s.var, area: area, fill: area ? "origin" : false,
             borderWidth: i === 0 ? 1.75 : 1.25, pointRadius: 0, pointHoverRadius: 3,
             pointHoverBackgroundColor: css(s.var), pointHoverBorderWidth: 0,
             cubicInterpolationMode: "monotone",  // smooth, but never past the measured values
-            spanGaps: spec.spanGaps, borderJoinStyle: "round", borderCapStyle: "round"
+            spanGaps: false, borderJoinStyle: "round", borderCapStyle: "round"
           };
         })
       },
@@ -992,6 +1011,7 @@ try { var t = localStorage.getItem("ios-perf-theme"); if (t === "light" || t ===
             callbacks: {
               title: function (items) { return items.length ? clock(items[0].parsed.x) : ""; },
               label: function (item) {
+                if (item.raw && item.raw.bridged) return " " + item.dataset.label + ": no sample";
                 return " " + item.dataset.label + ": " + fmt(item.parsed.y, 2) +
                   (item.parsed.y === null || !item.dataset.unit ? "" : " " + item.dataset.unit);
               }
