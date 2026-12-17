@@ -189,7 +189,12 @@ Open questions for M3/M4:
   a cancelled run), every `get_screenshot()` hung with no error: the channel opened at once, no PNG
   came back, on new connections and for every app, while sysmon, graphics, energy and the frame
   trace on the same DVT connection kept working. A run then had 0 frames and ffmpeg failed with
-  "Output file does not contain any stream". Cause unknown; restarting the iPhone is the fix to try.
+  "Output file does not contain any stream". Cause unknown.
+  **2026-12-17: seen again, and a restart fixed it.** Every run worked from 12:04 to 17:31 on 12-16.
+  The next morning the first run (10:54, 20 launches) and the next (10:57, 2 launches) got 0 frames,
+  so launch timing is not the trigger; it got stuck between runs, likely while the phone sat
+  overnight. After an iPhone restart (power off and on), `doctor` took a screenshot in 0.9 s.
+  When the UI warns "No screen images", restart the iPhone and check with `doctor` before the next run.
   Since then each screenshot has a 15 s limit (`video.SHOT_TIMEOUT_S`), a stuck channel stops and
   is reported in words, `doctor` takes one screenshot ("Screen capture (video)", WARN when none
   comes in 10 s) and `run --events` reports frames live so the UI warns while recording.
