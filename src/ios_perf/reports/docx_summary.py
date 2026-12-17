@@ -1,10 +1,10 @@
 """Write ``summary.docx``: the report's content as a Word document, in the report's order.
 
-Sections follow ``report.html``: title and run line, Test Results (app size, launch, and every
-metric section with the report's headline numbers), Network Logs, Conclusion (Issues Detected,
-Passed Audits, Not Measured, Summary, How the test behaved), Results Against Limits, Steps, the
-baseline comparison when there is one, Diagnostic Logs, and last Test Conditions and definitions
-(a window in the report, an appendix here).
+Sections follow ``report.html``: title and run line, App Size and Launch, Issues and Audits (Issues
+Detected, Passed Audits, Not Measured), Test Results (every metric section with the report's
+headline numbers), Network Logs, Summary (Observations, How the test behaved), Results Against
+Limits, Steps, the baseline comparison when there is one, Diagnostic Logs, and last Test Conditions
+and definitions (a window in the report, an appendix here).
 
 Headline numbers come from :mod:`ios_perf.reports.headlines` and wording from
 :mod:`ios_perf.reports.narrative`, the same as the HTML, so the two files agree. Charts and the
@@ -337,9 +337,8 @@ def build_docx(ctx: ReportContext) -> DocumentType:
         val.bold = True
     _muted(doc, h.tool).paragraph_format.space_before = Pt(6)
 
-    # 2-3. App size, launch and the metric sections
-    doc.add_heading("Test Results", level=1)
-    _muted(doc, "Charts over time, synced to the run's video, are in report.html.")
+    # 2. App size and launch
+    doc.add_heading("App Size and Launch", level=1)
     _section(doc, "app_size", heads, audit)
     _section(doc, "launch", heads, audit)
     st = rep.app_startup_time
@@ -366,6 +365,29 @@ def build_docx(ctx: ReportContext) -> DocumentType:
             "not as 0 or a pass."
             + (" (The imported report shows 0 / “<1 s” for it.)" if r.source else ""),
         )
+    # 3. Issues and audits, right after the launch figures
+    doc.add_heading("Issues and Audits", level=1)
+    doc.add_heading(f"Issues Detected ({len(ctx.top_issues)})", level=2)
+    if ctx.top_issues:
+        for line in ctx.top_issues:
+            doc.add_paragraph(line, style="List Number")
+    else:
+        doc.add_paragraph("No issues detected.")
+    doc.add_heading(f"Passed Audits ({counts['pass']})", level=2)
+    doc.add_paragraph("These measurements are within the recommended iOS limits.")
+    passed = [a.name for a in ctx.audits if a.status == "pass"]
+    doc.add_paragraph("Passed: " + (", ".join(passed) if passed else "none") + ".")
+    if counts["not_measured"]:
+        doc.add_heading(f"Not Measured ({counts['not_measured']})", level=2)
+        doc.add_paragraph(
+            "No data for these in this run, so they are neither passed nor failed: "
+            + ", ".join(a.name for a in ctx.audits if a.status == "not_measured")
+            + "."
+        )
+
+    # 4. The metric sections
+    doc.add_heading("Test Results", level=1)
+    _muted(doc, "Charts over time, synced to the run's video, are in report.html.")
     for key in ("frames", "memory", "cpu", "devmem", "temp", "battery"):
         _section(doc, key, heads, audit)
     for hl in heads["energy"]:
@@ -373,7 +395,7 @@ def build_docx(ctx: ReportContext) -> DocumentType:
     for key in ("disk", "net_data"):
         _section(doc, key, heads, audit)
 
-    # 4. Network logs
+    # 5. Network logs
     doc.add_heading("Network Logs", level=1)
     for hl in heads["network"]:
         _stat(doc, hl, audit)
@@ -409,31 +431,14 @@ def build_docx(ctx: ReportContext) -> DocumentType:
             )
         _muted(doc, "URLs are shown without query strings, which can carry tokens.")
 
-    # 5. Conclusion
-    doc.add_heading("Conclusion", level=1)
-    doc.add_heading(f"Issues Detected ({len(ctx.top_issues)})", level=2)
-    if ctx.top_issues:
-        for line in ctx.top_issues:
-            doc.add_paragraph(line, style="List Number")
-    else:
-        doc.add_paragraph("No issues detected.")
-    doc.add_heading(f"Passed Audits ({counts['pass']})", level=2)
-    doc.add_paragraph("These measurements are within the recommended iOS limits.")
-    passed = [a.name for a in ctx.audits if a.status == "pass"]
-    doc.add_paragraph("Passed: " + (", ".join(passed) if passed else "none") + ".")
-    if counts["not_measured"]:
-        doc.add_heading(f"Not Measured ({counts['not_measured']})", level=2)
-        doc.add_paragraph(
-            "No data for these in this run, so they are neither passed nor failed: "
-            + ", ".join(a.name for a in ctx.audits if a.status == "not_measured")
-            + "."
-        )
-    doc.add_heading("Summary", level=2)
+    # 6. Summary: the observations
+    doc.add_heading("Summary", level=1)
+    doc.add_heading("Observations", level=2)
     _bullets(doc, ctx.conclusion)
     doc.add_heading("How the test behaved", level=2)
     _bullets(doc, ctx.behaviour)
 
-    # 6. Results against limits
+    # 7. Results against limits
     doc.add_heading("Results Against Limits", level=1)
     table = _table(
         doc,
@@ -454,7 +459,7 @@ def build_docx(ctx: ReportContext) -> DocumentType:
     _colour_status(table, 4, [a.status for a in ctx.audits])
     _bullets(doc, [_limit_line(a) for a in ctx.audits])
 
-    # 7. Steps
+    # 8. Steps
     doc.add_heading("Steps", level=1)
     if ctx.steps:
 
@@ -506,7 +511,7 @@ def build_docx(ctx: ReportContext) -> DocumentType:
             + ". Mark steps with “ios-perf step <name>” to get per-step results."
         )
 
-    # 8. Comparison
+    # 9. Comparison
     if ctx.comparison:
         doc.add_heading("Comparison with Baseline", level=1)
         doc.add_paragraph(f"Baseline: {ctx.baseline_name}")
@@ -526,7 +531,7 @@ def build_docx(ctx: ReportContext) -> DocumentType:
             numeric={1, 2, 3},
             widths=[5.5, 3, 3, 2.5, 3],
         )
-    # 9. Diagnostic logs
+    # 10. Diagnostic logs
     doc.add_heading("Diagnostic Logs", level=1)
     _bullets(doc, ctx.diagnostics_text)
     d = ctx.diagnostics
@@ -567,7 +572,7 @@ def build_docx(ctx: ReportContext) -> DocumentType:
     else:
         _muted(doc, "Not collected.")
 
-    # 10. Test conditions and definitions: a window in the report, an appendix here
+    # 11. Test conditions and definitions: a window in the report, an appendix here
     doc.add_heading("Test Conditions", level=1)
     cond = r.conditions
     dev = r.device

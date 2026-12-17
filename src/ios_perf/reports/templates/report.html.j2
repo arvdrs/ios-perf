@@ -374,7 +374,7 @@ try { var t = localStorage.getItem("ios-perf-theme"); if (t === "light" || t ===
     <b>ios-perf</b><i class="sep" aria-hidden="true"></i><span>Performance report</span>
   </a>
   <nav aria-label="Sections">
-    <a href="#launch">Launch</a><a href="#charts">Metrics</a><a href="#network">Network</a>
+    <a href="#launch">Launch</a><a href="#issues">Issues</a><a href="#charts">Metrics</a><a href="#network">Network</a>
     <a href="#conclusion">Summary</a><a href="#limits">Limits</a><a href="#steps">Steps</a>
     {%- if ctx.comparison %}<a href="#comparison">Comparison</a>{% endif %}
     <a href="#diagnostics">Diagnostics</a>
@@ -466,7 +466,32 @@ try { var t = localStorage.getItem("ios-perf-theme"); if (t === "light" || t ===
   </div>
 </section>
 
-<!-- 3. Metrics over time, synced to the video -->
+<!-- 3. Issues and audits: what needs attention, right after the launch figures -->
+<section id="issues">
+  <h2 class="sec">Issues and Audits</h2>
+  <div class="card">
+    <div class="card-title">Issues Detected <span class="count {{ 'critical' if ctx.top_issues else 'good' }}">{{ ctx.top_issues | length }}</span></div>
+    {% if ctx.top_issues %}
+    <ol class="issue-list">{% for line in ctx.top_issues %}<li><span>{{ line }}</span></li>{% endfor %}</ol>
+    {% else %}
+    <div class="none-found"><span class="chip good"><i aria-hidden="true"></i>Pass</span> No issues detected.</div>
+    {% endif %}
+  </div>
+  <div class="overview">
+    <div class="card">
+      <div class="card-title">Passed Audits <span class="count good">{{ counts["pass"] }}</span></div>
+      <p class="muted small">Within the recommended iOS limits.</p>
+      <div class="pills">{% for a in ctx.audits if a.status == "pass" %}<span class="pill">{{ a.name }}</span>{% else %}<span class="muted">None.</span>{% endfor %}</div>
+    </div>
+    <div class="card">
+      <div class="card-title">Not Measured <span class="count none">{{ counts["not_measured"] }}</span></div>
+      <p class="muted small">No data in this run, so neither passed nor failed.</p>
+      <div class="pills">{% for a in ctx.audits if a.status == "not_measured" %}<span class="pill">{{ a.name }}</span>{% else %}<span class="muted">None: every check had data.</span>{% endfor %}</div>
+    </div>
+  </div>
+</section>
+
+<!-- 4. Metrics over time, synced to the video -->
 <section id="charts">
   <h2 class="sec">{{ titles.frames }}</h2>
   <div class="card">
@@ -567,7 +592,7 @@ try { var t = localStorage.getItem("ios-perf-theme"); if (t === "light" || t ===
   </div>
 </section>
 
-<!-- 4. Network logs -->
+<!-- 5. Network logs -->
 <section id="network">
   <h2 class="sec">{{ titles.network }}</h2>
   {% set n = ctx.network %}
@@ -607,31 +632,11 @@ try { var t = localStorage.getItem("ios-perf-theme"); if (t === "light" || t ===
   </div>
 </section>
 
-<!-- 5. Conclusion: issues and audits -->
+<!-- 6. Summary: the observations -->
 <section id="conclusion">
   <h2 class="sec">Summary</h2>
   <div class="card">
-    <div class="card-title">Issues Detected <span class="count {{ 'critical' if ctx.top_issues else 'good' }}">{{ ctx.top_issues | length }}</span></div>
-    {% if ctx.top_issues %}
-    <ol class="issue-list">{% for line in ctx.top_issues %}<li><span>{{ line }}</span></li>{% endfor %}</ol>
-    {% else %}
-    <div class="none-found"><span class="chip good"><i aria-hidden="true"></i>Pass</span> No issues detected.</div>
-    {% endif %}
-  </div>
-  <div class="overview">
-    <div class="card">
-      <div class="card-title">Passed Audits <span class="count good">{{ counts["pass"] }}</span></div>
-      <p class="muted small">Within the recommended iOS limits.</p>
-      <div class="pills">{% for a in ctx.audits if a.status == "pass" %}<span class="pill">{{ a.name }}</span>{% else %}<span class="muted">None.</span>{% endfor %}</div>
-    </div>
-    <div class="card">
-      <div class="card-title">Not Measured <span class="count none">{{ counts["not_measured"] }}</span></div>
-      <p class="muted small">No data in this run, so neither passed nor failed.</p>
-      <div class="pills">{% for a in ctx.audits if a.status == "not_measured" %}<span class="pill">{{ a.name }}</span>{% else %}<span class="muted">None: every check had data.</span>{% endfor %}</div>
-    </div>
-  </div>
-  <div class="card" style="margin-top:16px">
-    <div class="card-title">Findings</div>
+    <div class="card-title">Observations</div>
     <ul class="text-list">{% for line in ctx.conclusion %}<li>{{ line }}</li>{% endfor %}</ul>
     <details>
       <summary>How the test behaved</summary>
@@ -640,7 +645,7 @@ try { var t = localStorage.getItem("ios-perf-theme"); if (t === "light" || t ===
   </div>
 </section>
 
-<!-- 6. Results against limits -->
+<!-- 7. Results against limits -->
 <section id="limits">
   <h2 class="sec">Results Against Limits</h2>
   <div class="card">
@@ -664,7 +669,7 @@ try { var t = localStorage.getItem("ios-perf-theme"); if (t === "light" || t ===
   </div>
 </section>
 
-<!-- 7. Steps -->
+<!-- 8. Steps -->
 <section id="steps">
   <h2 class="sec">Steps</h2>
   <div class="card">
@@ -696,7 +701,7 @@ try { var t = localStorage.getItem("ios-perf-theme"); if (t === "light" || t ===
   </div>
 </section>
 
-<!-- 8. Comparison -->
+<!-- 9. Comparison -->
 {% if ctx.comparison %}
 <section id="comparison">
   <h2 class="sec">Comparison With Baseline</h2>
@@ -717,7 +722,7 @@ try { var t = localStorage.getItem("ios-perf-theme"); if (t === "light" || t ===
 </section>
 {% endif %}
 
-<!-- 9. Diagnostics -->
+<!-- 10. Diagnostics -->
 <section id="diagnostics">
   <h2 class="sec">Diagnostic Logs</h2>
   <div class="card">

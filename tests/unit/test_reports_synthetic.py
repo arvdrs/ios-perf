@@ -290,10 +290,12 @@ def test_summary_docx_follows_the_report(tmp_path: Path) -> None:
     build_reports(pkg)
     d = docx.Document(str(pkg / "summary.docx"))
     headings = [p.text for p in d.paragraphs if p.style.name == "Heading 1"]
-    assert headings[:5] == [
+    assert headings[:7] == [
+        "App Size and Launch",
+        "Issues and Audits",
         "Test Results",
         "Network Logs",
-        "Conclusion",
+        "Summary",
         "Results Against Limits",
         "Steps",
     ]
