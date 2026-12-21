@@ -279,7 +279,10 @@ Fixed from that report:
   port 8888): checks live, phone frame, steps, Stop wrote the package, result card, report and
   summary open (the tester confirmed; package checked: see "HAR on Linux works").
 - The proxy address is the IP only on Linux (`local_name()` returns None off macOS).
-- Not tried yet: the Runs page and Compare two runs.
+- Runs page and Compare (2026-12-21, through the UI's own API calls): all 9 packages listed
+  newest first, app icons served from the cache; comparing the no-log Chrome run (12:01) with
+  the child-log run (12:17) gave 21 rows (5 better, 5 worse, 4 same; launch not comparable as
+  both skipped launch timing) and wrote the comparison section into the 12:17 report.
 
 **M4 5-minute session: still to do.** The attempt at 15:05 recorded only 16 s: the stop was sent
 as soon as the tester said "done", without checking the elapsed time. Next time use
