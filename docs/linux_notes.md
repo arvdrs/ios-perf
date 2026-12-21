@@ -261,3 +261,26 @@ Fixed from that report:
 - The UI no longer logs a traceback when the browser drops a request (page reload).
 - The check before recording now says which certificate problem it is (not installed / from
   another computer / installed but not trusted) from the iPhone's profile list.
+
+### Steps 1b and 3: checks before recording, and the UI (2026-12-21)
+
+**1b, checks before recording** (pip's `mitmdump`, iOS 27.2.1):
+- Screen capture: PASS in every run (one screenshot in 0.3–1.1 s).
+- API calls: PASS once the proxy, port and certificate were right (Chrome: 18 HTTPS calls
+  decrypted in the check; Myntra from the UI). The live event file grows while mitmdump runs:
+  the check counted the iPhone's calls within its 30 s window.
+- Each failure stopped the run with exit 1 and no results folder, and named its fix: proxy port
+  in use by another program; no traffic reached the proxy; the iPhone refuses the certificate
+  (now: not installed / from another computer / not trusted).
+
+**3, the UI:**
+- Device list and app grid with real icons (28 cached in `~/.ios-perf/icons/`).
+- A Myntra test from the UI with every capture on (5 cold + 5 warm launches, 5 steps, HAR on
+  port 8888): checks live, phone frame, steps, Stop wrote the package, result card, report and
+  summary open (the tester confirmed; package checked: see "HAR on Linux works").
+- The proxy address is the IP only on Linux (`local_name()` returns None off macOS).
+- Not tried yet: the Runs page and Compare two runs.
+
+**M4 5-minute session: still to do.** The attempt at 15:05 recorded only 16 s: the stop was sent
+as soon as the tester said "done", without checking the elapsed time. Next time use
+`--duration 330` so the run ends itself.
