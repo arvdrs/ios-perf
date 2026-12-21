@@ -523,6 +523,7 @@ async function openDrawer(app) {
     stepsText: "",
     launches: 5,
     video: true, syslog: true, crashlogs: true, har: false,
+    harPort: Number(localStorage.getItem("ios-perf.harPort")) || (S.proxyHint && S.proxyHint.port) || 8080,
     minutes: "",
   };
 
@@ -605,9 +606,14 @@ async function openDrawer(app) {
     const body = {
       udid: d.udid, bundleId: app.bundleId, name: form.name.trim(), launches: Number(form.launches),
       video: form.video, syslog: form.syslog, crashlogs: form.crashlogs, har: form.har,
+      harPort: form.harPort,
       durationS: form.minutes ? Math.round(Number(form.minutes) * 60) : null,
     };
     if (form.stepsMode === "file" && form.journeyFile) body.journeyFile = form.journeyFile;
+    if (form.har && !(form.harPort >= 1024 && form.harPort <= 65535)) {
+      toast("The proxy port must be a number from 1024 to 65535.", true); return;
+    }
+    if (form.har) localStorage.setItem("ios-perf.harPort", String(form.harPort));
     if (form.stepsMode === "type") {
       const steps = form.stepsText.split(/\n|,/).map((s) => s.trim()).filter(Boolean);
       if (steps.length) body.journeySteps = steps;
@@ -625,12 +631,21 @@ async function openDrawer(app) {
   }
 
   const hint = S.proxyHint;
+  const harText = h("div");
+  const showHarText = () => {
+    harText.textContent = hint && hint.address
+      ? `Settings › Wi-Fi › ⓘ › Configure Proxy › Manual: server ${proxyServer(hint)}, port ${form.harPort || "?"}. Same Wi-Fi as this computer.`
+      : "This computer has no network address: connect it to the same Wi-Fi as the iPhone.";
+  };
+  showHarText();
   const harHint = h("div", { class: "notice notice-info hidden", style: "margin:4px 0 8px 28px" }, icon("wifi"),
-    h("div", {},
+    h("div", { class: "grow" },
       h("b", {}, "Set the iPhone's proxy before you start"),
-      h("div", {}, hint && hint.address
-        ? `Settings › Wi-Fi › ⓘ › Configure Proxy › Manual: server ${proxyServer(hint)}, port ${hint.port}. Same Wi-Fi as this computer.`
-        : "This computer has no network address: connect it to the same Wi-Fi as the iPhone.")));
+      harText,
+      h("div", { class: "stepper", style: "margin-top:8px" },
+        h("input", { class: "input", type: "number", min: "1024", max: "65535", value: String(form.harPort),
+          "aria-label": "Proxy port", oninput: (e) => { form.harPort = Number(e.target.value) || 0; showHarText(); } }),
+        h("span", {}, "proxy port (change it when another program on this computer uses it)"))));
   const toggle = (key, title, text) => h("label", { class: "toggle" },
     h("input", { type: "checkbox", checked: form[key], onchange: (e) => {
       form[key] = e.target.checked;

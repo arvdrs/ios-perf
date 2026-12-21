@@ -69,8 +69,11 @@ def test_run_command_maps_options() -> None:
         "--no-video",
         "--syslog",
         "--crashlogs",
+        "--har-port 8080",
     ):
         assert part in joined
+    assert "--har-port 8888" in " ".join(run_command(_req(har=True, har_port=8888), None))
+    assert "--har-port" not in run_command(_req(har=False, har_port=8888), None)
 
 
 @pytest.mark.parametrize(
@@ -81,6 +84,7 @@ def test_run_command_maps_options() -> None:
         ({"name": "  "}, "name"),
         ({"launches": 21}, "launches"),
         ({"duration_s": 0.5}, "second"),
+        ({"har_port": 80}, "proxy port"),
         ({"journey_steps": ["ok", "bad|name"]}, "invalid step name"),
     ],
 )

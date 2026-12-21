@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import Protocol
 
 from ios_perf import events
-from ios_perf.capture.har_proxy import HarProxy, ProxyLog, is_apple_host, local_name
+from ios_perf.capture.har_proxy import HarProxy, PortInUse, ProxyLog, is_apple_host, local_name
 from ios_perf.device.types import BatteryState, DeviceError
 
 log = logging.getLogger(__name__)
@@ -238,6 +238,15 @@ async def _check_har(
         proxy = ops.proxy(Path(tmp), mitmdump, plan.har_port)
         try:
             await proxy.start()
+        except PortInUse as exc:
+            _done(
+                r,
+                FAIL,
+                f"the proxy did not start: {exc}",
+                f"choose another proxy port (the UI's Proxy port field, or --har-port) and "
+                f"enter it on the iPhone too; or close the program using port {plan.har_port}",
+            )
+            return
         except OSError as exc:
             _done(
                 r,

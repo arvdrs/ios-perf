@@ -24,6 +24,7 @@ from typing import Any
 
 import yaml
 
+from ios_perf.capture.har_proxy import DEFAULT_PORT
 from ios_perf.session import control
 from ios_perf.session.steps import StepError, validate_step_name
 from ios_perf.ui.models import model_name
@@ -51,6 +52,7 @@ class StartRequest:
     duration_s: float | None = None
     video: bool = True
     har: bool = False
+    har_port: int = DEFAULT_PORT
     syslog: bool = True
     crashlogs: bool = True
     config: Path | None = None
@@ -65,6 +67,8 @@ class StartRequest:
             raise RunnerError("give the test a name, e.g. the build number")
         if not 0 <= self.launches <= 20:
             raise RunnerError("launches must be between 0 and 20")
+        if not 1024 <= self.har_port <= 65535:
+            raise RunnerError("the proxy port must be between 1024 and 65535")
         if self.duration_s is not None and self.duration_s < 1:
             raise RunnerError("the time limit must be at least 1 second")
         for step in self.journey_steps or []:
@@ -91,6 +95,8 @@ def run_command(req: StartRequest, journey: Path | None) -> list[str]:
         ("crashlogs", req.crashlogs),
     ):
         cmd.append(f"--{flag}" if on else f"--no-{flag}")
+    if req.har:
+        cmd += ["--har-port", str(req.har_port)]
     return cmd
 
 
@@ -157,6 +163,7 @@ class Session:
                 "launches": r.launches,
                 "video": r.video,
                 "har": r.har,
+                "harPort": r.har_port,
                 "syslog": r.syslog,
                 "crashlogs": r.crashlogs,
                 "durationS": r.duration_s,

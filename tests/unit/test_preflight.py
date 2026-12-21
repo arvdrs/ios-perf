@@ -12,6 +12,7 @@ import pytest
 from ios_perf import events
 from ios_perf.capture.har_proxy import (
     HarProxy,
+    PortInUse,
     ProxyLog,
     mitmdump_command,
     parse_proxy_events,
@@ -38,12 +39,15 @@ def battery(charging: bool) -> BatteryState:
 
 
 class FakeProxy:
-    def __init__(self, logs: list[ProxyLog], fail: bool = False) -> None:
+    def __init__(self, logs: list[ProxyLog], fail: bool = False, busy: bool = False) -> None:
         self.logs = logs
         self.fail = fail
+        self.busy = busy
         self.started = self.stopped = False
 
     async def start(self) -> None:
+        if self.busy:
+            raise PortInUse("port 8080 is already in use by another program on this computer")
         if self.fail:
             raise OSError("address already in use")
         self.started = True
@@ -187,6 +191,14 @@ def test_proxy_that_cannot_start_fails() -> None:
     with pytest.raises(PreflightFailed) as exc:
         run(FakeOps(proxy=FakeProxy([ProxyLog()], fail=True)))
     assert "did not start" in failed(exc)["har"].detail
+
+
+def test_busy_proxy_port_says_to_choose_another() -> None:
+    with pytest.raises(PreflightFailed) as exc:
+        run(FakeOps(proxy=FakeProxy([ProxyLog()], busy=True)))
+    har = failed(exc)["har"]
+    assert "already in use by another program" in har.detail
+    assert har.fix is not None and "choose another proxy port" in har.fix
 
 
 def test_checks_are_sent_as_events() -> None:

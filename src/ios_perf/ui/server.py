@@ -33,6 +33,7 @@ from typing import Any
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from ios_perf import __version__
+from ios_perf.capture.har_proxy import DEFAULT_PORT
 from ios_perf.session.control import state_dir
 from ios_perf.ui.icons import IconStore, valid_bundle_id
 from ios_perf.ui.runner import Runner, RunnerError, StartRequest
@@ -171,6 +172,7 @@ class UiApp:
             duration_s=float(duration) if duration else None,
             video=bool(body.get("video", True)),
             har=bool(body.get("har", False)),
+            har_port=int(body.get("harPort") or DEFAULT_PORT),
             syslog=bool(body.get("syslog", True)),
             crashlogs=bool(body.get("crashlogs", True)),
             config=self.options.config,

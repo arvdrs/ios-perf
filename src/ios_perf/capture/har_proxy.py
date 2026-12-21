@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import errno
 import json
 import logging
 import os
@@ -197,6 +198,26 @@ def mitmdump_path() -> str | None:
     return find_mitmdump()
 
 
+class PortInUse(OSError):
+    """Another program already listens on the proxy's port."""
+
+
+def port_in_use(host: str, port: int) -> bool:
+    """True when `host:port` cannot be bound because another program listens there.
+
+    Needed because the start check only connects to the port: another listener (seen
+    2026-12-21: a Docker container publishing 8080 on all addresses) answers that connection
+    while our mitmdump has already exited with "address already in use".
+    """
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)  # as mitmdump binds
+        try:
+            sock.bind((host, port))
+        except OSError as exc:
+            return exc.errno == errno.EADDRINUSE
+    return False
+
+
 def lan_address() -> str | None:
     """This machine's address on the network the default route uses (nothing is sent)."""
     with contextlib.suppress(OSError), socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
@@ -359,6 +380,10 @@ class HarProxy:
         if host is None:
             raise OSError("no network address found for the proxy (is Wi-Fi/Ethernet up?)")
         self.stats.address = host
+        if port_in_use(host, self.stats.port):
+            raise PortInUse(
+                f"port {self.stats.port} is already in use by another program on this computer"
+            )
         with self.log_path.open("wb") as log_fh:  # the child keeps its own copy of the handle
             self._proc = await asyncio.create_subprocess_exec(
                 *mitmdump_command(
@@ -379,7 +404,10 @@ class HarProxy:
             with contextlib.suppress(OSError):
                 _, writer = await asyncio.open_connection(host, self.stats.port)
                 writer.close()
-                return
+                await asyncio.sleep(0.25)
+                if self._proc.returncode is None:  # the answer came from our mitmdump
+                    return
+                continue  # it exited: the next turn of the loop reports why
             await asyncio.sleep(0.25)
         raise OSError(f"mitmdump did not start listening on {host}:{self.stats.port}")
 

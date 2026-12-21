@@ -21,15 +21,18 @@ from typing import Any
 import pytest
 
 from helpers import capture as make_capture
+from ios_perf.capture import har_proxy
 from ios_perf.capture.crashlogs import new_app_reports
 from ios_perf.capture.har_proxy import (
     REDACTED,
     HarProxy,
+    PortInUse,
     is_secret_name,
     lan_address,
     mitmdump_path,
     no_requests_hint,
     parse_proxy_log,
+    port_in_use,
     redact_url,
     sanitize_har,
 )
@@ -549,3 +552,45 @@ def test_live_proxy_count_and_artifact_progress(tmp_path: Path) -> None:
         "untrustedHosts": ["api.example.com"],
     }
     assert "video" not in live
+
+
+def _listener(host: str) -> Any:
+    import socket
+
+    sock = socket.socket()
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    sock.bind((host, 0))
+    sock.listen(4)
+    return sock
+
+
+def test_port_in_use_sees_a_listener_on_all_addresses() -> None:
+    # The case seen on Linux: a Docker container publishing the port on 0.0.0.0.
+    with _listener("0.0.0.0") as sock:
+        port = sock.getsockname()[1]
+        assert port_in_use("127.0.0.1", port)
+    assert not port_in_use("127.0.0.1", _free_port())
+
+
+def test_har_proxy_refuses_a_busy_port(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(har_proxy, "lan_address", lambda: "127.0.0.1")
+    with _listener("0.0.0.0") as sock:
+        # A missing mitmdump would fail differently: the port is checked before it is started.
+        proxy = HarProxy(tmp_path, str(tmp_path / "no-mitmdump"), port=sock.getsockname()[1])
+        with pytest.raises(PortInUse, match="already in use by another program"):
+            asyncio.run(proxy.start())
+
+
+def test_har_proxy_is_not_fooled_by_another_listener(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Another program answers on the port while our mitmdump has exited.
+    monkeypatch.setattr(har_proxy, "lan_address", lambda: "127.0.0.1")
+    monkeypatch.setattr(har_proxy, "port_in_use", lambda host, port: False)
+    fake = tmp_path / "mitmdump"
+    fake.write_text("#!/bin/sh\necho 'address already in use' >&2\nexit 1\n")
+    fake.chmod(0o755)
+    with _listener("127.0.0.1") as sock:
+        proxy = HarProxy(tmp_path, str(fake), port=sock.getsockname()[1])
+        with pytest.raises(OSError, match=r"mitmdump exited \(1\): address already in use"):
+            asyncio.run(proxy.start())
