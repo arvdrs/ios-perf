@@ -27,7 +27,7 @@ from ios_perf.capture.har_proxy import (
     mitmdump_path,
     no_requests_hint,
 )
-from ios_perf.capture.syslog import AppLogFilter, SyslogCapture, host_name
+from ios_perf.capture.syslog import SyslogProcess, host_name
 from ios_perf.capture.video import VideoCapture, ffmpeg_path
 from ios_perf.device import instruments, logs
 from ios_perf.device.types import DeviceError
@@ -58,8 +58,10 @@ class ArtifactCapture:
     #: Current PID of the app (follows relaunches) and the device name for log lines.
     app_pid: Callable[[], int | None] = lambda: None
     device_name: str | None = None
+    #: The device, for the device log's child process (it opens its own lockdown connection).
+    udid: str | None = None
     start_mono: float = 0.0
-    syslog: SyslogCapture | None = None
+    syslog: SyslogProcess | None = None
     video: VideoCapture | None = None
     har: HarProxy | None = None
     crash_before: list[str] | None = None
@@ -68,8 +70,11 @@ class ArtifactCapture:
     tasks: list[asyncio.Task[Any]] = field(default_factory=list)
 
     async def prepare(self, provider: Any) -> None:
-        """Slow set-up done before the run clock starts: HAR proxy, crash report baseline."""
+        """Slow set-up done before the run clock starts: HAR proxy, crash report baseline, and the
+        device log's child process (it connects now and writes from `start()` on)."""
         o = self.options
+        if o.syslog:
+            await self._spawn_syslog()
         if o.har:
             await self._start_har()
         if o.crashlogs:
@@ -84,13 +89,9 @@ class ArtifactCapture:
         """Start the streaming captures (syslog, video) together with the collectors."""
         o = self.options
         self.start_mono = start_mono
-        if o.syslog:
-            self.syslog = SyslogCapture(
-                self.out_dir,
-                AppLogFilter(self.executable, self.bundle_id, self.app_pid),
-                host_name(self.device_name),
-            )
-            self.tasks.append(asyncio.create_task(self._run_syslog(provider), name="syslog"))
+        if self.syslog is not None:
+            await self.syslog.begin()
+            self.tasks.append(asyncio.create_task(self.syslog.follow_pid(), name="syslog-pid"))
         if o.video:
             ffmpeg = ffmpeg_path()
             if ffmpeg is None:
@@ -154,13 +155,24 @@ class ArtifactCapture:
             port,
         )
 
-    async def _run_syslog(self, provider: Any) -> None:
-        assert self.syslog is not None
+    async def _spawn_syslog(self) -> None:
+        if not self.udid:
+            self._fail("syslog", "syslog: no device to read the log from")
+            return
+        proc = SyslogProcess(
+            self.out_dir,
+            self.executable,
+            self.bundle_id,
+            host_name(self.device_name),
+            self.udid,
+            self.app_pid,
+        )
         try:
-            async with logs.log_lines(provider) as lines:
-                await self.syslog.run(lines)
-        except DeviceError as exc:
-            self._fail("syslog", f"syslog stopped: {exc}")
+            await proc.spawn()
+        except OSError as exc:
+            self._fail("syslog", f"syslog did not start: {exc}")
+            return
+        self.syslog = proc
 
     async def _run_video(self, dvt_conn: Any) -> None:
         assert self.video is not None
@@ -184,6 +196,10 @@ class ArtifactCapture:
             task.cancel()
         if self.tasks:
             await asyncio.wait(self.tasks, timeout=STOP_STEP_TIMEOUT_S)
+        if self.syslog is not None:
+            await self.syslog.stop(STOP_STEP_TIMEOUT_S)
+            if self.syslog.stats.error:
+                self._fail("syslog", self.syslog.stats.error)
         if self.video is not None:
             try:
                 await asyncio.wait_for(self.video.finish(end), STOP_STEP_TIMEOUT_S)

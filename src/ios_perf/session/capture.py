@@ -352,6 +352,7 @@ async def record(
             app.bundle_id,
             app_pid=lambda: process.pid,
             device_name=state.name,
+            udid=udid,
         )
         await artifacts.prepare(provider)
 

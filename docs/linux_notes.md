@@ -94,3 +94,120 @@ Both captured video at ~10 fps with no frames dropped.
   results) and look for CPU pinned at ~100 % in the run with the log on. Fix options if confirmed:
   a device-side os_trace filter (by pid returned nothing on iOS 27; by level or process still to
   try), or parsing the log stream in a separate thread/process so it cannot delay the collectors.
+
+## 2026-12-21 · Linux validation plan, steps 1 and 2
+
+Same machine and iPhone (iOS 27.2.1). The checkout had been deleted; re-cloned at `dd0f366` and
+reinstalled with `install/install_linux.sh --dev` (re-run safe, no changes needed).
+
+### Step 1: reinstall and checks
+
+* ruff, black, unit tests (277 passed, 28 skipped) pass. mypy had 4 errors in code added since M8
+  (`device/instruments.py`, `session/capture.py`); fixed by typing only (pykdebugparser override,
+  `Emit` in `_guard`, a cast for the kdebug pump's queue). No behaviour change.
+* `ios-perf doctor`: 12 PASS, 1 WARN (charging over USB). The phone was still trusted (no Trust tap).
+* `pytest -m device`: 5/5.
+
+### Step 2: CLI run with the new collectors (`--no-har`)
+
+Checks before recording passed (screen capture in 0.2–1.1 s, USB power noted). Launch timing on two
+runs: 10/10 each, cold p50 134–137 ms, warm p50 59–66 ms (same range as M8).
+
+Main run: `ios-perf run --app com.google.chrome.ios --name linux_new_collectors --no-har
+--launches 0`, stopped with `ios-perf stop` after 249 s. Steps `scroll`, `search`, `slow_drag`,
+`new_tab` marked from another terminal; all four in `result.json` and the report.
+
+* **Frame trace works on Linux:** `slow_frames`, `frozen_frames`, `hangs`, `drag_s` filled for
+  249/249 s; 1.66 M kdebug events (~6,650/s while in use, ~900/s on an idle screen; far more than
+  the ~500/s seen on macOS), 7,969 frames, 7,478 touches, 63.9 s of drag. Slow frames 3.75 %,
+  0 frozen frames, 0 hangs.
+* **Energy works on Linux:** 242/249 s, `availability.energy` true, average impact 761
+  (display 344, CPU 284, GPU 116, network 74).
+* **Video:** 1,036 frames, 4.19 captured fps on two channels, 0 dropped, not stalled; stored
+  inside `report.html` (7.3 MB). `summary.docx` written. Device log: 1.30 M entries (5,245/s),
+  58,020 kept.
+* **Gaps:** no gap > 2 s in any collector (`maxGapS` ≤ 2; battery 2).
+* **Coverage is lower than on macOS, again:** sysmon 238/249, graphics 227, battery 222,
+  **network 202 (81 %)**, energy 242, frame trace 249.
+
+### Coverage drop: the run process saturates one core
+
+Run-process CPU sampled from `/proc` once a second (100 = one core), per step of the main run:
+
+| Window | Phone | network | battery | graphics | run-process CPU (mean / p90) | s ≥ 95 % |
+|---|---|---|---|---|---|---|
+| 0–45 s, before steps | light use | 42/45 | 44/45 | 43/45 | 44 % / 60 % | 1/45 |
+| scroll | scrolling | 28/34 | 30/34 | 31/34 | 82 % / 101 % | 13/34 |
+| search | typing | 36/47 | 37/47 | 39/47 | 89 % / 101 % | 19/47 |
+| slow_drag | finger dragging | 50/61 | 58/61 | 59/61 | 96 % / 101 % | 50/61 |
+| new_tab | browsing | 46/62 | 53/62 | 55/62 | 91 % / 101 % | 28/62 |
+
+Over the whole recording the process was at ≥ 95 % of one core for 111 of 249 s. Coverage drops
+exactly when the loop is pinned, which supports the M8 suspicion (one asyncio loop carries the
+userspace tunnel, all collectors, screenshots, the log stream and now the frame trace).
+
+An earlier 180 s run on the same day with the phone left on Chrome's start page (no touches,
+37 frames) still logged 4,181 entries/s, used 80 % of a core on average and had network 150/180.
+With M8's A/B figure (~12 % of a core per 1,000 log entries/s) the device log is the likely main
+cost, ahead of the frame trace.
+
+### A/B: device log on vs off (confirmed: the device log causes the drop)
+
+Run B right after the main run (A): same scenario and steps, `--no-har --launches 0 --no-syslog`,
+185 s, stopped with `ios-perf stop`. Run-process CPU from `/proc` as above.
+
+| | A: log on (249 s) | B: log off (185 s) |
+|---|---|---|
+| Device log entries/s | 5,245 | — |
+| Frame trace events/s | 6,665 | 7,886 |
+| Touches / drag | 7,478 / 63.9 s | 7,024 / 57.5 s |
+| Run-process CPU mean / p90 | 82 % / 101 % | 58 % / 72 % |
+| Seconds at ≥ 95 % of a core | 111 of 249 | **0** of 185 |
+| sysmon | 96 % | 97 % |
+| graphics | 91 % | 98 % |
+| **network** | **81 %** | **94 %** |
+| battery | 89 % | 100 % |
+| energy | 97 % | 100 % |
+| Video captured fps | 4.19 | **7.08** |
+
+Per step, B's network coverage was 92–98 % (A: 74–82 %) and battery 100 % (A: 79–95 %), with
+run-process CPU at 52–66 % (A: 82–96 %). The frame trace carried as much or more load in B, so it is
+not the cause: the **device log stream** saturates the run process's single event loop, and the
+polled collectors and the screenshot channels are delayed while it does. Video fps is also starved
+by it (4.2 → 7.1 fps). The M8 open item ("coverage drop") is confirmed.
+
+Run B alone still had a few empty seconds (network 174/185, sysmon 179/185), the 1 Hz polling
+jitter also seen on macOS.
+
+### Fix: the device log in a child process (2026-12-21)
+
+Measured first: over plain lockdown (no tunnel) the os_trace stream costs ~115 µs of CPU per entry
+(parsing in pymobiledevice3 and `_log_line`), so ~60 % of a core at 5,000 entries/s. A thread
+would still share the run process's core (GIL), so the log now runs in a **child process**
+(`capture/syslog_worker.py`, started by `capture.syslog.SyslogProcess`): it opens its own lockdown
+connection (usbmuxd, no tunnel), filters and writes `syslog.txt`; the run process only sends it the
+app's PID, `start`, and end of input to stop. It ignores SIGINT and has its own session, so Ctrl+C
+(and the UI's SIGINT stop) reach the run, which then stops it cleanly. UDID via environment only.
+
+Run C, same scenario, log on, 153 s, all four steps:
+
+| | A: log in run process | B: log off | C: log in child |
+|---|---|---|---|
+| Device log entries/s | 5,245 | — | 6,632 |
+| Run-process CPU mean / p90 | 82 % / 101 % | 58 % / 72 % | 57 % / 70 % |
+| Seconds at ≥ 95 % of a core | 111 of 249 | 0 of 185 | 0 of 152 |
+| sysmon / graphics | 96 % / 91 % | 97 % / 98 % | 97 % / 96 % |
+| network / battery / energy | 81 % / 89 % / 97 % | 94 % / 100 % / 100 % | 93 % / 100 % / 99 % |
+| Video captured fps | 4.19 | 7.08 | 5.85 |
+| Child CPU | — | — | mean 45 %, p90 64 %, max 80 % |
+
+Per step, C's network was 88–100 % and battery 100 %. `syslog.txt`: 59,712 lines, no error. The
+child kept up at the highest log rate seen so far. Video stays a little below B (5.9 vs 7.1 fps),
+probably the log's USB traffic beside the screenshots; not investigated.
+
+### Slow start: no bytecode caches
+
+Each `ios-perf` command took ~6.5 s to import when Python was not allowed to write `.pyc` files
+(`PYTHONDONTWRITEBYTECODE=1`, set in the Claude Code session's environment, not in the user's shell).
+`install_linux.sh` now installs with `uv pip install --compile-bytecode`: imports 6.4 s → 1.9 s,
+`ios-perf --help` 0.9 s.

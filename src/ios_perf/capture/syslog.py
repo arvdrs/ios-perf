@@ -10,12 +10,20 @@ format that `analysis.diagnostics` parses::
     Dec 11 15:32:07 <device> proc(subsystem)[pid] <Level>: message
 
 Continuation lines of a multi-line message follow it unchanged.
+
+During a run the capture works in a child process (`SyslogProcess` here, `syslog_worker` there),
+so the log stream cannot delay the collectors on the run's event loop.
 """
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
+import json
 import logging
+import os
 import re
+import sys
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -26,6 +34,11 @@ log = logging.getLogger(__name__)
 
 SYSLOG_FILE = "syslog.txt"
 FLUSH_EVERY_LINES = 200
+#: The child process's module and the environment variable that gives it the device.
+WORKER_MODULE = "ios_perf.capture.syslog_worker"
+UDID_ENV = "IOS_PERF_SYSLOG_UDID"
+#: How often the app's PID is checked for a change (relaunch) and sent to the child.
+PID_POLL_S = 0.5
 
 
 @dataclass
@@ -83,3 +96,106 @@ class SyslogCapture:
                 if unflushed >= FLUSH_EVERY_LINES:
                     fh.flush()  # keep the file useful if the run is killed
                     unflushed = 0
+
+
+class SyslogProcess:
+    """The app's device log written to `out_dir/syslog.txt` by a child process.
+
+    `spawn()` early (it connects to the device), `begin()` when recording starts, `follow_pid()`
+    as a task while recording, `stop()` at the end; `stats` is filled by then.
+    """
+
+    def __init__(
+        self,
+        out_dir: Path,
+        executable: str,
+        bundle_id: str,
+        host: str,
+        udid: str,
+        app_pid: Callable[[], int | None],
+    ) -> None:
+        self.out_dir = out_dir
+        self.path = out_dir / SYSLOG_FILE
+        self.executable = executable
+        self.bundle_id = bundle_id
+        self.host = host
+        self.udid = udid
+        self.app_pid = app_pid
+        self.stats = SyslogStats()
+        self._proc: asyncio.subprocess.Process | None = None
+        self._sent_pid: int | None = None
+
+    async def spawn(self) -> None:
+        self._proc = await asyncio.create_subprocess_exec(
+            sys.executable,
+            "-m",
+            WORKER_MODULE,
+            "--out",
+            str(self.out_dir),
+            "--executable",
+            self.executable,
+            "--bundle-id",
+            self.bundle_id,
+            "--host",
+            self.host,
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            env={**os.environ, UDID_ENV: self.udid},
+            start_new_session=True,  # Ctrl+C in the terminal goes to the run, not to the child
+        )
+
+    async def begin(self) -> None:
+        await self._send_pid()
+        await self._send("start")
+
+    async def follow_pid(self) -> None:
+        while True:
+            await asyncio.sleep(PID_POLL_S)
+            if self.app_pid() != self._sent_pid:
+                await self._send_pid()
+
+    async def _send_pid(self) -> None:
+        pid = self.app_pid()
+        self._sent_pid = pid
+        await self._send(f"pid {pid if pid is not None else '-'}")
+
+    async def _send(self, line: str) -> None:
+        proc = self._proc
+        if proc is None or proc.stdin is None or proc.stdin.is_closing():
+            return
+        try:
+            proc.stdin.write(line.encode() + b"\n")
+            await proc.stdin.drain()
+        except (BrokenPipeError, ConnectionResetError):  # the child ended; stop() reports why
+            pass
+
+    async def stop(self, timeout: float) -> None:
+        proc = self._proc
+        if proc is None:
+            return
+        if proc.stdin is not None and not proc.stdin.is_closing():
+            proc.stdin.close()  # end of input: the child stops and reports
+        try:
+            out = await asyncio.wait_for(proc.stdout.read(), timeout) if proc.stdout else b""
+            await asyncio.wait_for(proc.wait(), timeout)
+        except TimeoutError:
+            with contextlib.suppress(ProcessLookupError):
+                proc.kill()
+            await proc.wait()
+            self.stats.error = "the device log capture did not stop in time"
+            return
+        lines = out.decode("utf-8", "replace").strip().splitlines()
+        try:
+            report = json.loads(lines[-1]) if lines else None
+        except json.JSONDecodeError:
+            report = None
+        if not isinstance(report, dict):
+            self.stats.error = (
+                f"the device log capture ended without a report (exit {proc.returncode})"
+            )
+            return
+        self.stats = SyslogStats(
+            lines_seen=int(report.get("linesSeen") or 0),
+            lines_kept=int(report.get("linesKept") or 0),
+            error=report.get("error"),
+        )
