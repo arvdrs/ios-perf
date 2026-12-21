@@ -110,7 +110,9 @@ fi
 
 # 4. Install ios-perf (re-running upgrades in place; pinned versions stay pinned)
 say "Installing ios-perf[$EXTRAS] (this can take a minute the first time)"
-( cd "$REPO" && VIRTUAL_ENV="$VENV" uv pip install --python "$VENV/bin/python" -e ".[$EXTRAS]" )
+# --compile-bytecode: without .pyc files every ios-perf command recompiles its imports (~6 s on
+# the test machine) when Python may not write them (PYTHONDONTWRITEBYTECODE, read-only venv).
+( cd "$REPO" && VIRTUAL_ENV="$VENV" uv pip install --compile-bytecode --python "$VENV/bin/python" -e ".[$EXTRAS]" )
 
 # 5. Command on PATH
 mkdir -p "$BIN_DIR"
