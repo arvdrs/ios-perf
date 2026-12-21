@@ -594,3 +594,12 @@ def test_har_proxy_is_not_fooled_by_another_listener(
         proxy = HarProxy(tmp_path, str(fake), port=sock.getsockname()[1])
         with pytest.raises(OSError, match=r"mitmdump exited \(1\): address already in use"):
             asyncio.run(proxy.start())
+
+
+def test_ca_fingerprint_is_the_certificate_files_sha256(tmp_path: Path) -> None:
+    import hashlib
+
+    pem = tmp_path / "mitmproxy-ca-cert.pem"
+    pem.write_bytes(b"-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n")
+    assert har_proxy.ca_fingerprint(pem) == hashlib.sha256(pem.read_bytes()).hexdigest()
+    assert har_proxy.ca_fingerprint(tmp_path / "missing.pem") is None

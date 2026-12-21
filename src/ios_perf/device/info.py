@@ -6,6 +6,7 @@ import logging
 from typing import Any
 
 from pymobiledevice3.services.diagnostics import BatteryInfo, DiagnosticsService
+from pymobiledevice3.services.mobile_config import MobileConfigService
 
 from ios_perf.device.connection import translate
 from ios_perf.device.types import BatteryState, DeviceError, ErrorKind, LockdownState
@@ -75,3 +76,20 @@ async def battery_state(lockdown: Any) -> BatteryState:
     if not raw:
         raise DeviceError(ErrorKind.SERVICE, "the device reported no battery information")
     return battery_from_registry(raw)
+
+
+async def profiles(provider: Any) -> dict[str, str]:
+    """Configuration profiles installed on the iPhone (read only): identifier -> display name.
+
+    For a certificate installed from a file (mitmproxy's http://mitm.it) the identifier starts
+    with the file's SHA-256 in hex (seen 2026-12-21, iOS 27.2.1: the hash then one more letter),
+    which tells which computer's proxy certificate the iPhone has.
+    """
+    try:
+        async with MobileConfigService(provider) as mc:
+            listing = await mc.get_profile_list()
+    except Exception as exc:
+        raise translate(exc, ErrorKind.SERVICE) from exc
+    meta = listing.get("ProfileMetadata") or {}
+    ids = listing.get("OrderedIdentifiers") or list(meta)
+    return {str(i).lower(): str((meta.get(i) or {}).get("PayloadDisplayName") or "") for i in ids}

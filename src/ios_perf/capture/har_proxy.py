@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import errno
+import hashlib
 import json
 import logging
 import os
@@ -193,6 +194,21 @@ def sanitize_har(har: dict[str, Any]) -> dict[str, Any]:
 
 def mitmdump_path() -> str | None:
     return find_mitmdump()
+
+
+MITMPROXY_CA = Path.home() / ".mitmproxy" / "mitmproxy-ca-cert.pem"
+
+
+def ca_fingerprint(path: Path = MITMPROXY_CA) -> str | None:
+    """SHA-256 of this computer's mitmproxy certificate file, the one http://mitm.it serves.
+
+    The iPhone names a certificate profile after the same hash (`device.info.profiles`).
+    None before mitmproxy has run once (it makes the certificate on first start).
+    """
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return None
 
 
 class PortInUse(OSError):

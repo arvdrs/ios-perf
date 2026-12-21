@@ -30,7 +30,7 @@ from ios_perf.app.launch import (
     LaunchResults,
     time_launches,
 )
-from ios_perf.capture.har_proxy import mitmdump_path
+from ios_perf.capture.har_proxy import ca_fingerprint, mitmdump_path
 from ios_perf.capture.video import ffmpeg_path
 from ios_perf.collectors.base import AppProcess, Collector, Emit, Values
 from ios_perf.collectors.battery import BatteryCollector
@@ -105,6 +105,12 @@ class DevicePreflightOps:
 
     def proxy(self, folder: Path, mitmdump: str, port: int) -> preflight.Proxy:
         return preflight.CheckProxy(folder, mitmdump, port)
+
+    async def profiles(self) -> dict[str, str]:
+        return await info.profiles(self.provider)
+
+    def ca_fingerprint(self) -> str | None:
+        return ca_fingerprint()
 
 
 @dataclass

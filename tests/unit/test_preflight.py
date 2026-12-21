@@ -73,8 +73,11 @@ class FakeOps:
         charging: bool = True,
         ffmpeg: str | None = "/usr/bin/ffmpeg",
         mitmdump: str | None = "/usr/bin/mitmdump",
+        profiles: dict[str, str] | None = None,
+        fingerprint: str | None = None,
     ) -> None:
         self.shot, self.shot_hangs = shot, shot_hangs
+        self._profiles, self._fingerprint = profiles, fingerprint
         self.fake_proxy = proxy or FakeProxy([ProxyLog(3, ("192.168.1.20",), (), 2, 1)])
         self.charging = charging
         self._ffmpeg, self._mitmdump = ffmpeg, mitmdump
@@ -95,6 +98,14 @@ class FakeOps:
 
     async def battery(self) -> BatteryState:
         return battery(self.charging)
+
+    async def profiles(self) -> dict[str, str]:
+        if self._profiles is None:
+            raise DeviceError(ErrorKind.SERVICE, "no profile service")
+        return self._profiles
+
+    def ca_fingerprint(self) -> str | None:
+        return self._fingerprint
 
     def ffmpeg(self) -> str | None:
         return self._ffmpeg
@@ -162,6 +173,28 @@ def test_refused_certificate_says_to_trust_the_ca_or_drop_pinning() -> None:
     har = failed(exc)["har"]
     assert "api.example.com" in har.detail and "mitm.it" in (har.fix or "")
     assert "pins" in (har.fix or "") and "icloud" not in har.detail
+
+
+@pytest.mark.parametrize(
+    ("profiles", "state", "fix"),
+    [
+        ({"oursa": "mitmproxy"}, "installed but not trusted", "Certificate Trust Settings"),
+        ({"other": "mitmproxy"}, "from another computer", "remove it"),
+        ({"other": "Work VPN"}, "not installed on the iPhone", "mitm.it"),
+        (None, None, "first time on this computer"),  # the profile list could not be read
+    ],
+)
+def test_refused_certificate_names_the_iphones_certificate_state(
+    profiles: dict[str, str] | None, state: str | None, fix: str
+) -> None:
+    seen = ProxyLog(5, ("192.168.1.20",), ("api.example.com",), 0, 0)
+    ops = FakeOps(proxy=FakeProxy([seen]), profiles=profiles, fingerprint="ours")
+    with pytest.raises(PreflightFailed) as exc:
+        run(ops)
+    har = failed(exc)["har"]
+    if state:
+        assert state in har.detail
+    assert fix in (har.fix or "")
 
 
 def test_only_apple_hosts_refusing_is_not_blamed_on_the_app() -> None:

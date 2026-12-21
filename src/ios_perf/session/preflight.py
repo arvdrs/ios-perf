@@ -95,6 +95,8 @@ class PreflightOps(Protocol):
     def ffmpeg(self) -> str | None: ...
     def mitmdump(self) -> str | None: ...
     def proxy(self, folder: Path, mitmdump: str, port: int) -> Proxy: ...
+    async def profiles(self) -> dict[str, str]: ...
+    def ca_fingerprint(self) -> str | None: ...
 
 
 class CheckProxy:
@@ -314,15 +316,14 @@ async def _wait_for_https(
             "with the phone on the same Wi-Fi as this computer",
         )
     elif app_hosts:
+        state, fix = await _certificate_advice(ops)
         _done(
             r,
             FAIL,
             "the iPhone reaches the proxy but refuses its certificate for "
-            + ", ".join(app_hosts[:4]),
-            "first time on this computer: open http://mitm.it in Safari on the iPhone, install "
-            "the profile and turn it on in Settings > General > About > Certificate Trust "
-            "Settings. If it is already on, the app pins its certificates: use a build without "
-            "pinning, or turn API call capture off",
+            + ", ".join(app_hosts[:4])
+            + (f" ({state})" if state else ""),
+            fix,
         )
     else:
         _done(
@@ -334,6 +335,47 @@ async def _wait_for_https(
             "then Settings > General > About > Certificate Trust Settings), use the app during "
             "the check, then try again",
         )
+
+
+_INSTALL = (
+    "open http://mitm.it in Safari on the iPhone (Wi-Fi proxy still set), install the profile "
+    "in Settings > General > VPN & Device Management, then turn it on in Settings > General > "
+    "About > Certificate Trust Settings"
+)
+_TRUST = "Settings > General > About > Certificate Trust Settings"
+
+
+async def _certificate_advice(ops: PreflightOps) -> tuple[str | None, str]:
+    """Why the iPhone refuses the proxy, from its profile list: (state, fix).
+
+    Found 2026-12-21: an iPhone set up with another computer kept that computer's mitmproxy
+    certificate, and the general advice took three rounds to get past.
+    """
+    general = (
+        f"first time on this computer: {_INSTALL}. If it is already on, the app pins its "
+        "certificates: use a build without pinning, or turn API call capture off"
+    )
+    fingerprint = ops.ca_fingerprint()
+    if fingerprint is None:
+        return None, general
+    try:
+        installed = await asyncio.wait_for(ops.profiles(), 10)
+    except (DeviceError, TimeoutError):
+        return None, general
+    if any(ident.startswith(fingerprint) for ident in installed):
+        return (
+            "this computer's certificate is installed but not trusted",
+            f"turn on mitmproxy in {_TRUST} (a new install starts with it off). If it is on, "
+            "the app pins its certificates: use a build without pinning, or turn API call "
+            "capture off",
+        )
+    others = [name for name in installed.values() if "mitm" in name.lower()]
+    if others:
+        return (
+            "the iPhone has a mitmproxy certificate from another computer",
+            "remove it in Settings > General > VPN & Device Management, then " + _INSTALL,
+        )
+    return "this computer's certificate is not installed on the iPhone", _INSTALL
 
 
 async def _check_power(ops: PreflightOps, r: CheckResult) -> None:
