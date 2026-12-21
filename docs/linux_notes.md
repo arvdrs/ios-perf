@@ -211,3 +211,53 @@ Each `ios-perf` command took ~6.5 s to import when Python was not allowed to wri
 (`PYTHONDONTWRITEBYTECODE=1`, set in the Claude Code session's environment, not in the user's shell).
 `install_linux.sh` now installs with `uv pip install --compile-bytecode`: imports 6.4 s → 1.9 s,
 `ios-perf --help` 0.9 s.
+
+### HAR check failed: port 8080 taken by a Docker container (2026-12-21)
+
+The first UI test with API calls on (Myntra) stopped at the checks before recording: "no traffic
+from the iPhone reached the proxy in 30 s". The iPhone was fine (iPhone and app, screen capture:
+pass), and it is on the same Wi-Fi as this machine (same /24, answers ping). The cause: a Docker
+container that is not ours (its own mitmdump) publishes host port **8080** on all addresses. Our
+mitmdump, bound to the LAN address, exited at once with "address already in use", but the start
+check only connected to the port, the container answered, and the check then waited 30 s for
+traffic that could never reach us.
+
+Fixed:
+- `HarProxy.start` checks the port can be bound before it starts mitmdump (`port_in_use`), and
+  after the port answers it confirms our mitmdump is still running. The check now fails in about
+  a second: "port 8080 is already in use by another program on this computer", with the fix
+  "choose another proxy port … and enter it on the iPhone too".
+- The UI's start panel has a **Proxy port** field under API calls (remembered by the browser,
+  passed as `--har-port`); the proxy instructions show that port.
+
+On this machine use a free port (8888, 8090 and 18080 were free) and set the same port in the
+iPhone's Wi-Fi proxy. Anything the iPhone sent through 8080 before went to that container.
+
+### HAR on Linux works (2026-12-21)
+
+After the port change (8888), two more things stood between the iPhone and a working capture:
+
+1. **The certificate was the Mac's.** The iPhone had one "mitmproxy" profile, installed from the
+   Mac in M7. This machine makes its own certificate (`~/.mitmproxy`, 12 Dec 2026), so the iPhone
+   refused every host. The iPhone's profile list (MCInstall, read only, also works over the
+   tunnel) shows it: a certificate installed from mitm.it gets an identifier that starts with the
+   SHA-256 of the `.pem` file, then one more letter (`…a`). The old profile's did not match this
+   machine's certificate; after a remove + reinstall from mitm.it it did.
+2. **Full trust was off.** A new install starts with Certificate Trust Settings off; Safari's
+   "This Connection Is Not Private" on https://www.apple.com through the proxy showed it.
+
+Then: Chrome check passed (18 HTTPS calls decrypted), and a Myntra test from the UI (5 cold +
+5 warm launches, 5 steps, 73 s) produced a full package: 199 requests in `network.har` (202
+cookies, 31 set-cookies, 1 authorization header redacted, no bodies), video 7.5 fps inside
+`report.html`, device log 348k entries read / 11,610 kept, every collector 93–100 % of seconds,
+no gap over 1 s.
+
+Fixed from that report:
+- 4 of its 5 "failed" requests were iOS's own calls to `gdmf-ados.apple.com` (pinned, so no
+  answer through the proxy). Unanswered calls to Apple's hosts are now left out of the request
+  analysis (they stay in `network.har`): 195 requests, 1 failed (a 429 from the app's Sentry).
+- Wording: "1 request took longer than 3 s: …" lists only requests over the limit; counts agree
+  with their noun everywhere in the report and summary.
+- The UI no longer logs a traceback when the browser drops a request (page reload).
+- The check before recording now says which certificate problem it is (not installed / from
+  another computer / installed but not trusted) from the iPhone's profile list.
