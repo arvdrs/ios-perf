@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
+from ios_perf.analysis.network import is_apple_host
 from ios_perf.tools import find_mitmdump
 
 log = logging.getLogger(__name__)
@@ -41,10 +42,6 @@ FLOW_ADDON = Path(__file__).with_name("mitm_flows.py")
 PROXY_EVENTS_FILE = ".proxy-events.txt"  # parsed, deleted
 EVENTS_ENV = "IOS_PERF_PROXY_EVENTS"  # same name as mitm_flows.ENV
 #: Apple's own services refuse any proxy certificate (pinned); they say nothing about the app.
-APPLE_DOMAINS = (
-    "apple.com", "icloud.com", "apple-cloudkit.com", "mzstatic.com", "cdn-apple.com",
-    "itunes.com", "icloud-content.com", "aaplimg.com", "apple-dns.net",
-)  # fmt: skip
 DEFAULT_PORT = 8080
 START_TIMEOUT_S = 15
 STOP_TIMEOUT_S = 60
@@ -273,11 +270,6 @@ class ProxyLog:
     requests: int = 0
     #: HTTPS requests that got a response: proof that the phone trusts the proxy's CA.
     https_answered: int = 0
-
-
-def is_apple_host(host: str) -> bool:
-    h = host.lower().rstrip(".")
-    return any(h == d or h.endswith("." + d) for d in APPLE_DOMAINS)
 
 
 def parse_proxy_log(text: str, own_address: str | None = None) -> ProxyLog:

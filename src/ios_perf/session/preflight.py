@@ -33,7 +33,8 @@ from pathlib import Path
 from typing import Protocol
 
 from ios_perf import events
-from ios_perf.capture.har_proxy import HarProxy, PortInUse, ProxyLog, is_apple_host, local_name
+from ios_perf.analysis.network import is_apple_host
+from ios_perf.capture.har_proxy import HarProxy, PortInUse, ProxyLog, local_name
 from ios_perf.device.types import BatteryState, DeviceError
 
 log = logging.getLogger(__name__)

@@ -28,7 +28,14 @@ from docx.text.paragraph import Paragraph
 
 from ios_perf.analysis.network import RequestRecord
 from ios_perf.analysis.thresholds import AuditRow
-from ios_perf.reports.context import NOT_MEASURED, ReportContext, fmt_bytes, fmt_clock, fmt_num
+from ios_perf.reports.context import (
+    NOT_MEASURED,
+    ReportContext,
+    count,
+    fmt_bytes,
+    fmt_clock,
+    fmt_num,
+)
 from ios_perf.reports.headlines import TITLES, Headline, availability_rows, build_headlines
 
 _STATUS_WORD = {
@@ -405,7 +412,7 @@ def build_docx(ctx: ReportContext) -> DocumentType:
     n = ctx.network
     if n is not None and n.summary.requests:
         if n.slowest:
-            doc.add_heading(f"Slowest {min(_TOP, len(n.slowest))} requests", level=2)
+            doc.add_heading(f"Slowest {count(min(_TOP, len(n.slowest)), 'request')}", level=2)
             _request_table(doc, n.slowest[:_TOP])
         if n.failures:
             doc.add_heading(f"Failed requests ({len(n.failures)})", level=2)

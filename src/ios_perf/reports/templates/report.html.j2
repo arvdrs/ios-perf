@@ -487,7 +487,7 @@ try { var t = localStorage.getItem("ios-perf-theme"); if (t === "light" || t ===
           <thead><tr><th>Launch</th><th>Start type</th><th class="n">Load time</th></tr></thead>
           <tbody>{% for kind, i, v in launches %}<tr><td>#{{ i }}</td><td><span class="tag {{ kind }}">{{ kind | capitalize }} start</span></td><td class="n">{{ v | num(0, "ms") }}</td></tr>{% endfor %}</tbody>
         </table></div>
-        <p class="muted" style="margin-top:8px">Cold p90 {{ st.cold.p90 | num(0, "ms") | nm }} over {{ st.cold.samplesMs | length }} launches · warm p90 {{ st.warm.p90 | num(0, "ms") | nm }} over {{ st.warm.samplesMs | length }} · {{ status(launch_status) }}</p>
+        <p class="muted" style="margin-top:8px">Cold p90 {{ st.cold.p90 | num(0, "ms") | nm }} over {{ st.cold.samplesMs | length }} launch{{ "" if st.cold.samplesMs | length == 1 else "es" }} · warm p90 {{ st.warm.p90 | num(0, "ms") | nm }} over {{ st.warm.samplesMs | length }} · {{ status(launch_status) }}</p>
         {% else %}
         <p class="muted">Launch time was not captured in this run, so it is reported as not measured, not as 0 or a pass.{% if r.source %} (The imported report shows 0 / “&lt;1 s” for it.){% endif %}</p>
         {% endif %}

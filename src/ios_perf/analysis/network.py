@@ -12,6 +12,18 @@ from urllib.parse import urlsplit
 
 from ios_perf.analysis.aggregate import percentile
 
+# Apple's own services pin their certificates, so iOS's calls to them through the proxy always
+# fail. They are the system's traffic, not the app's.
+APPLE_DOMAINS = (
+    "apple.com", "icloud.com", "apple-cloudkit.com", "mzstatic.com", "cdn-apple.com",
+    "itunes.com", "icloud-content.com", "aaplimg.com", "apple-dns.net",
+)  # fmt: skip
+
+
+def is_apple_host(host: str) -> bool:
+    h = host.lower().rstrip(".")
+    return any(h == d or h.endswith("." + d) for d in APPLE_DOMAINS)
+
 
 @dataclass(frozen=True)
 class RequestRecord:
@@ -31,6 +43,11 @@ class RequestRecord:
     @property
     def host(self) -> str:
         return urlsplit(self.url).hostname or ""
+
+    @property
+    def refused_apple_call(self) -> bool:
+        """An iOS call to Apple's own (pinned) services that the proxy could not open."""
+        return (self.status is None or self.status == 0) and is_apple_host(self.host)
 
     @property
     def path(self) -> str:
@@ -147,21 +164,26 @@ def records_from_rows(rows: Iterable[Mapping[str, Any]]) -> list[RequestRecord]:
 
 
 def records_from_har(path: Path) -> list[RequestRecord]:
-    """HAR 1.2 file -> records."""
+    """HAR 1.2 file -> records, without iOS's refused calls to Apple's own services.
+
+    Our proxy sees the whole iPhone: Apple's pinned services (software update, iCloud) always
+    refuse it, and counting them made a run look like the app had failed requests (seen
+    2026-12-21: 4 of 5 "failed" requests were `gdmf-ados.apple.com`). They stay in network.har.
+    """
     har = json.loads(path.read_text(encoding="utf-8"))
     out: list[RequestRecord] = []
     for e in har.get("log", {}).get("entries", []):
         req = e.get("request", {})
         resp = e.get("response", {})
-        out.append(
-            RequestRecord(
-                url=str(req.get("url", "")),
-                method=str(req.get("method", "")),
-                status=_int_or_none(resp.get("status")),
-                time_ms=_float_or_none(e.get("time")),
-                started=e.get("startedDateTime"),
-                mime_type=resp.get("content", {}).get("mimeType"),
-                response_bytes=_int_or_none(resp.get("content", {}).get("size")),
-            )
+        record = RequestRecord(
+            url=str(req.get("url", "")),
+            method=str(req.get("method", "")),
+            status=_int_or_none(resp.get("status")),
+            time_ms=_float_or_none(e.get("time")),
+            started=e.get("startedDateTime"),
+            mime_type=resp.get("content", {}).get("mimeType"),
+            response_bytes=_int_or_none(resp.get("content", {}).get("size")),
         )
+        if not record.refused_apple_call:
+            out.append(record)
     return out

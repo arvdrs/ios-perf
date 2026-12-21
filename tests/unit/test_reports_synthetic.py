@@ -350,3 +350,12 @@ def test_usb_run_shows_no_battery_figures(tmp_path: Path) -> None:
     assert "Energy impact (avg)" in html
     text = "\n".join(p.text for p in docx.Document(str(pkg / "summary.docx")).paragraphs)
     assert "Power Usage" in text and "battery consumed" not in text.lower()
+
+
+def test_count_agrees_with_the_number() -> None:
+    from ios_perf.reports.context import count
+
+    assert count(1, "request") == "1 request"
+    assert count(0, "request") == "0 requests"
+    assert count(1200, "entry", "entries") == "1,200 entries"
+    assert count(1, "was a redirect", "were redirects") == "1 was a redirect"

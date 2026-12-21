@@ -50,6 +50,11 @@ CHART_COLUMNS: dict[str, str] = {
 # --------------------------------------------------------------------------- formatting
 
 
+def count(n: int, word: str, words: str | None = None) -> str:
+    """ "1 request", "2 requests", "1,200 requests": the noun agrees with the number."""
+    return f"{n:,} {word if n == 1 else (words or word + 's')}"
+
+
 def fmt_num(value: float | int | None, digits: int = 2, unit: str = "") -> str:
     """Number with thousands separators; ``None`` -> "Not measured"."""
     if value is None or math.isnan(float(value)):

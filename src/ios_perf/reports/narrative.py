@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 import pandas as pd
 
-from ios_perf.reports.context import fmt_clock, fmt_num
+from ios_perf.reports.context import count, fmt_clock, fmt_num
 
 if TYPE_CHECKING:
     from ios_perf.model import Energy
@@ -87,25 +87,30 @@ def build(ctx: ReportContext) -> None:
     if net is not None:
         s = net.summary
         net_line = (
-            f"{s.requests:,} network requests: {net.ok_2xx:,} returned 2xx, "
-            f"{net.redirects_3xx:,} were redirects and {s.failed:,} failed (HTTP 4xx/5xx or no "
-            f"response). Average duration {fmt_num((s.avg_ms or 0) / 1000, 2)} s, "
+            f"{count(s.requests, 'network request')}: {net.ok_2xx:,} returned 2xx, "
+            f"{count(net.redirects_3xx, 'was a redirect', 'were redirects')} and "
+            f"{s.failed:,} failed (HTTP 4xx/5xx or no response). Average duration "
+            f"{fmt_num((s.avg_ms or 0) / 1000, 2)} s, "
             f"95th percentile {fmt_num((s.p95_ms or 0) / 1000, 2)} s."
             if s.avg_ms is not None and s.p95_ms is not None
-            else f"{s.requests:,} network requests, {s.failed:,} failed."
+            else f"{count(s.requests, 'network request')}, {s.failed:,} failed."
         )
         conclusion.append(net_line)
         ctx.network_text.append(net_line)
         if s.failed:
-            ctx.top_issues.append(f"{s.failed:,} of {s.requests:,} network requests failed.")
+            ctx.top_issues.append(f"{s.failed:,} of {count(s.requests, 'network request')} failed.")
         if net.slow_count:
+            # Only requests over the limit: listing faster ones under "the slowest" misled.
+            over = [q for q in net.slowest if (q.time_ms or 0) > net.slow_threshold_ms][:3]
             slowest = "; ".join(
-                f"{q.method} {q.host} ({fmt_num((q.time_ms or 0) / 1000, 2)} s)"
-                for q in net.slowest[:3]
+                f"{q.method} {q.host} ({fmt_num((q.time_ms or 0) / 1000, 2)} s)" for q in over
             )
+            took = count(net.slow_count, "request took", "requests took")
             line = (
-                f"{net.slow_count:,} requests took longer than "
-                f"{net.slow_threshold_ms / 1000:g} s. The slowest: {slowest}."
+                f"{took} longer than {net.slow_threshold_ms / 1000:g} s: {slowest}."
+                if net.slow_count == len(over)
+                else f"{took} longer than {net.slow_threshold_ms / 1000:g} s. "
+                f"The slowest: {slowest}."
             )
             ctx.network_text.append(line)
             ctx.top_issues.append(line)
@@ -113,7 +118,7 @@ def build(ctx: ReportContext) -> None:
             ctx.network_text.append(
                 "Busiest hosts: "
                 + "; ".join(
-                    f"{h.host} ({h.requests:,} requests, {fmt_num(h.response_kb, 1)} KB, "
+                    f"{h.host} ({count(h.requests, 'request')}, {fmt_num(h.response_kb, 1)} KB, "
                     f"average {fmt_num((h.avg_ms or 0) / 1000, 2)} s)"
                     for h in net.hosts[:3]
                 )
@@ -137,8 +142,9 @@ def build(ctx: ReportContext) -> None:
         dt.append("The device log has no entries from the app or about it during the run.")
     elif d.syslog_available:
         dt.append(
-            f"The device log has {d.entries:,} entries over {fmt_clock(d.span_s)}, with "
-            f"{d.error_lines:,} error lines and {d.warning_lines:,} warnings."
+            f"The device log has {count(d.entries, 'entry', 'entries')} over "
+            f"{fmt_clock(d.span_s)}, with {count(d.error_lines, 'error line')} and "
+            f"{count(d.warning_lines, 'warning')}."
         )
         if d.errors_by_process:
             top = d.errors_by_process
@@ -147,8 +153,9 @@ def build(ctx: ReportContext) -> None:
             dt.append(f"Most error lines come from {first}{rest}.")
         if d.app_process:
             app_line = (
-                f"{ctx.header.app} ({d.app_process}) logged {d.app_lines:,} lines, "
-                f"{d.app_error_lines:,} of them errors."
+                f"{ctx.header.app} ({d.app_process}) logged {count(d.app_lines, 'line')}, "
+                f"{d.app_error_lines:,} of them "
+                f"{'an error' if d.app_error_lines == 1 else 'errors'}."
             )
             dt.append(app_line)
             conclusion.append(app_line)
@@ -156,7 +163,8 @@ def build(ctx: ReportContext) -> None:
                 ctx.top_issues.append(app_line)
             if d.system_errors_about_app:
                 dt.append(
-                    f"{d.system_errors_about_app:,} error lines from system processes mention "
+                    f"{count(d.system_errors_about_app, 'error line')} from system processes "
+                    f"{'mentions' if d.system_errors_about_app == 1 else 'mention'} "
                     f"{ctx.header.app}."
                 )
         else:
@@ -165,7 +173,8 @@ def build(ctx: ReportContext) -> None:
         dt.append("No device log was captured.")
     if r.availability.crashlogs or d.crash_reports:
         if d.crash_reports:
-            line = f"{len(d.crash_reports)} crash report(s) were found."
+            n_crash = len(d.crash_reports)
+            line = f"{count(n_crash, 'crash report')} {'was' if n_crash == 1 else 'were'} found."
             dt.append(line)
             conclusion.append(line)
             ctx.top_issues.insert(0, line)
@@ -208,7 +217,7 @@ def build(ctx: ReportContext) -> None:
     if fr.frozenFrames is not None and fr.dragSeconds:
         b.append(
             f"A finger was dragging on the screen for {fmt_num(fr.dragSeconds, 1)} s; in that time "
-            f"the screen froze (no new frame for ≥ 0.7 s) {fr.frozenFrames:,} time(s), "
+            f"the screen froze (no new frame for ≥ 0.7 s) {count(fr.frozenFrames, 'time')}, "
             f"{fr.hangs or 0:,} of them for ≥ 2 s (hangs)."
         )
     elif fr.dragSeconds == 0:
@@ -218,12 +227,12 @@ def build(ctx: ReportContext) -> None:
         )
     if fr.hangs:
         ctx.top_issues.append(
-            f"The app hung {fr.hangs:,} time(s): no new frame for ≥ 2 s while a finger was "
+            f"The app hung {count(fr.hangs, 'time')}: no new frame for ≥ 2 s while a finger was "
             "dragging on the screen."
         )
     elif fr.frozenFrames:
         ctx.top_issues.append(
-            f"The screen froze {fr.frozenFrames:,} time(s) (no new frame for ≥ 0.7 s) while a "
+            f"The screen froze {count(fr.frozenFrames, 'time')} (no new frame for ≥ 0.7 s) while a "
             "finger was dragging on the screen."
         )
     dm = rep.device_memory

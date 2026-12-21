@@ -17,12 +17,12 @@ from pathlib import Path
 from typing import Any
 
 from ios_perf import events
+from ios_perf.analysis.network import is_apple_host
 from ios_perf.capture.crashlogs import CRASHLOGS_DIR, new_app_reports
 from ios_perf.capture.har_proxy import (
     DEFAULT_PORT,
     HarProxy,
     ProxyLog,
-    is_apple_host,
     local_name,
     mitmdump_path,
     no_requests_hint,
