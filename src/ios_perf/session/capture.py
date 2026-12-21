@@ -32,7 +32,7 @@ from ios_perf.app.launch import (
 )
 from ios_perf.capture.har_proxy import mitmdump_path
 from ios_perf.capture.video import ffmpeg_path
-from ios_perf.collectors.base import AppProcess, Collector, Values
+from ios_perf.collectors.base import AppProcess, Collector, Emit, Values
 from ios_perf.collectors.battery import BatteryCollector
 from ios_perf.collectors.energy import EnergyCollector
 from ios_perf.collectors.frames import FrameTimingCollector
@@ -227,9 +227,7 @@ async def _prepare(udid: str, bundle_id: str) -> tuple[LockdownState, AppInfo]:
     return state, app
 
 
-async def _guard(
-    collector: Collector, emit: Callable[[Values], None], errors: dict[str, str]
-) -> None:
+async def _guard(collector: Collector, emit: Emit, errors: dict[str, str]) -> None:
     """Run a collector; restart it after an error so one hiccup does not end its series."""
     restarts = 0
     while True:

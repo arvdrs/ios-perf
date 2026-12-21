@@ -80,6 +80,11 @@ files = [
 ]
 strict = true
 
+[[tool.mypy.overrides]]
+# Ships without type information (no py.typed).
+module = ["pykdebugparser", "pykdebugparser.*"]
+ignore_missing_imports = true
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["tests"]

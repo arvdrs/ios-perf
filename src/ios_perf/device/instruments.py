@@ -20,12 +20,13 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import queue as queue_mod
 import struct
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 
 from pykdebugparser.kd_buf_parser import (
     RAW_VERSION2_BYTES,
@@ -400,12 +401,14 @@ async def display_trace(dvt_conn: Any) -> AsyncIterator[AsyncIterator[TraceChunk
         tap = CoreProfileSessionTap(
             dvt_conn, time_config, filters=set(DISPLAY_TRACE_FILTERS), sample_callstacks=False
         )
-        await tap.__aenter__()
+        await tap.__aenter__()  # type: ignore[no-untyped-call]  # untyped in pymobiledevice3
     except Exception as exc:
         raise translate(exc, ErrorKind.SERVICE) from exc
     seconds_per_tick = int(time_config["numer"]) / int(time_config["denom"]) / 1e9
     queue: asyncio.Queue[Any] = asyncio.Queue()
-    pump = asyncio.create_task(tap.pump_kdbuf_chunks(_QueuePut(queue)), name="kdebug-pump")
+    # The pump only calls `put`, so the adapter stands in for the queue.Queue it is typed for.
+    sink = cast("queue_mod.Queue[Any]", _QueuePut(queue))
+    pump = asyncio.create_task(tap.pump_kdbuf_chunks(sink), name="kdebug-pump")
 
     async def chunks() -> AsyncIterator[TraceChunk]:
         while True:
