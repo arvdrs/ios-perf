@@ -284,6 +284,19 @@ Fixed from that report:
   the child-log run (12:17) gave 21 rows (5 better, 5 worse, 4 same; launch not comparable as
   both skipped launch timing) and wrote the comparison section into the 12:17 report.
 
-**M4 5-minute session: still to do.** The attempt at 15:05 recorded only 16 s: the stop was sent
-as soon as the tester said "done", without checking the elapsed time. Next time use
-`--duration 330` so the run ends itself.
+**M4 longer session: counted (decided 2026-12-21).** The attempt at 15:05 recorded only 16 s: the
+stop was sent as soon as the tester said "done", without checking the elapsed time. A second
+attempt from the UI (time limit 5.5 min, every capture on, HAR on port 8888) was stopped with the
+UI's Stop after **211 s**, so it is short of 5 minutes; it is counted as the Linux session:
+
+| Measure | Result |
+|---|---|
+| Gaps | none over 1 s in any column |
+| Coverage | CPU / memory 97 %, FPS 96 %, network 90 %, energy 99 %, battery and frame trace 100 % |
+| App | running all 211 s, one PID |
+| Video | 771 frames, 3.7 captured fps, none dropped, no stall |
+| Device log | 1.13 M entries read (~5.3k/s), 32,751 kept, no error |
+| HAR | 409 requests, 4 failed; only Apple's own hosts refused the certificate |
+| Frames | 38 fps active, 2.9 % slow, no frozen frames or hangs |
+
+Network coverage (90 %) is a little below the 93 % of run C; worth watching on a longer run.
