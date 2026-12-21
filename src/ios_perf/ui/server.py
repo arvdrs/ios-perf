@@ -323,6 +323,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(HTTPStatus.OK, result)
             else:
                 self._error(HTTPStatus.NOT_FOUND, "not found")
+        except (BrokenPipeError, ConnectionResetError):
+            return  # the browser went away (page reloaded or closed): nothing to answer
         except RunnerError as exc:
             self._error(HTTPStatus.CONFLICT, str(exc))
         except ValueError as exc:
@@ -378,6 +380,8 @@ class Handler(BaseHTTPRequestHandler):
                     self._send(HTTPStatus.OK, png, "image/png")
             else:
                 self._error(HTTPStatus.NOT_FOUND, "not found")
+        except (BrokenPipeError, ConnectionResetError):
+            return  # the browser went away (page reloaded or closed): nothing to answer
         except ValueError as exc:
             self._error(HTTPStatus.BAD_REQUEST, str(exc))
         except Exception as exc:
